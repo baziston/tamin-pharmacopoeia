@@ -22,6 +22,14 @@ on:
   schedule:
     # هر روز ساعت ۳ بامداد تهران (۲۳:۳۰ UTC) — ساعت سایت را با احتیاط تغییر دهید
     - cron: "30 23 * * *"
+  push:
+    branches: [main]
+    # وقتی خود کد استخراج عوض شد، یک اجرای آزمایشی هم بگیر
+    paths:
+      - "scraper/**"
+      - "schema.sql"
+      - "queries.sql"
+      - ".github/workflows/scrape.yml"
 
 permissions:
   contents: write
