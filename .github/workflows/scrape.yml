@@ -1,0 +1,109 @@
+name: scrape-tamin-pharmacopoeia
+
+# اجرای خودکار استخراج فارماکوپهٔ تأمین اجتماعی
+# ---------------------------------------------------------------------------
+# چرا GitHub Actions؟ چون سرور داروخانه لازم نیست و خروجی (SQLite + CSV +
+# گزارش دلتا) به‌صورت artifact در همان صفحهٔ Run قابل دانلود است.
+# می‌توانید با دکمهٔ Run workflow دستی هم اجرا کنید، یا n8n با
+# workflow_dispatch همین را صدا بزند.
+# ---------------------------------------------------------------------------
+
+on:
+  workflow_dispatch:
+    inputs:
+      with_specialties:
+        description: "تخصص‌های هر دارو هم گرفته شود؟ (کندتر: ~۲۶۰۰*۲ درخواست)"
+        type: boolean
+        default: false
+      pages:
+        description: "محدودهٔ صفحه‌ها برای آزمایش (مثلا 1-3)؛ خالی = همه"
+        type: string
+        default: ""
+  schedule:
+    # هر روز ساعت ۳ بامداد تهران (۲۳:۳۰ UTC) — ساعت سایت را با احتیاط تغییر دهید
+    - cron: "30 23 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scrape-tamin
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: نصب وابستگی‌ها
+        run: pip install -r scraper/requirements.txt
+
+      - name: استخراج
+        env:
+          WITH_SPECS: ${{ inputs.with_specialties }}
+          PAGES: ${{ inputs.pages }}
+        run: |
+          ARGS=""
+          if [ "$WITH_SPECS" = "true" ]; then ARGS="$ARGS --with-specialties"; fi
+          if [ -n "$PAGES" ]; then ARGS="$ARGS --pages $PAGES"; fi
+          python scraper/tamin_scrape.py --db data/tamin.db --out data $ARGS
+
+      - name: خلاصهٔ اجرا
+        if: always()
+        run: |
+          {
+            echo "## نتیجهٔ استخراج"
+            echo
+            if [ -f data/delta.md ]; then head -c 6000 data/delta.md; else echo "گزارش دلتا ساخته نشد."; fi
+            echo
+            echo "### شمارش"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY" || true
+          import sqlite3, pathlib
+          p = pathlib.Path("data/tamin.db")
+          if p.exists():
+              c = sqlite3.connect(p)
+              for t in ("drug", "drug_snapshot", "crawl_run", "drug_specialty", "specialty"):
+                  try:
+                      print(f"- {t}: {c.execute('select count(*) from ' + t).fetchone()[0]}")
+                  except Exception:
+                      print(f"- {t}: —")
+          else:
+              print("پایگاه داده ساخته نشد.")
+          PY
+
+      - name: بارگذاری خروجی‌ها
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tamin-data-${{ github.run_number }}
+          path: |
+            data/tamin.db
+            data/drugs.csv
+            data/delta.csv
+            data/delta.md
+            data/codebook.json
+          retention-days: 90
+          if-no-files-found: warn
+
+      - name: ثبت تغییرات در مخزن
+        if: always()
+        run: |
+          git config user.name  "tamin-scraper"
+          git config user.email "tamin-scraper@users.noreply.github.com"
+          git add -A data
+          if git diff --cached --quiet; then
+            echo "تغییری نبود."
+          else
+            git commit -m "data: استخراج فارماکوپه — اجرای $(date -u +%Y-%m-%dT%H:%MZ)"
+            git push
+          fi

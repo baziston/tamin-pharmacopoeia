@@ -1,0 +1,241 @@
+{
+  "name": "فارماکوپه تأمین — اجرا و اطلاع‌رسانی دلتا",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 3,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "cron",
+      "name": "هر روز ۳ بامداد",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-560, 300]
+    },
+    {
+      "parameters": {
+        "command": "cd /opt/tamin && .venv/bin/python scraper/tamin_scrape.py --db data/tamin.db --out data"
+      },
+      "id": "run-scraper",
+      "name": "استخراج فارماکوپه",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [-320, 300],
+      "notes": "روی مینی‌پی‌سی داروخانه. خروجی: data/tamin.db و data/delta.md"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT run_id, started_at, status, reported_rows, scraped_rows FROM crawl_run ORDER BY run_id DESC LIMIT 1;",
+        "options": {
+          "db": "tamin"
+        }
+      },
+      "id": "check-runs",
+      "name": "وضعیت اجراها",
+      "type": "n8n-nodes-base.sqlite",
+      "typeVersion": 1,
+      "position": [-80, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "ok",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "is-ok",
+      "name": "اجرا موفق بود؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [160, 300]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/opt/tamin/data/delta.md",
+        "options": {}
+      },
+      "id": "read-delta",
+      "name": "خواندن گزارش دلتا",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [400, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.data }}",
+              "rightValue": "## ",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "has-changes",
+      "name": "تغییری هست؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [640, 200]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=📋 تغییرات فارماکوپه تأمین — {{ $now.toFormat('yyyy-LL-dd') }}\n\n{{ $json.data }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "notify",
+      "name": "اطلاع به داروخانه",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [880, 120],
+      "notes": "می‌توانید با Gmail یا Email node عوض کنید"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM v_price_change LIMIT 50;",
+        "options": {
+          "db": "tamin"
+        }
+      },
+      "id": "price-delta",
+      "name": "تغییرات قیمت",
+      "type": "n8n-nodes-base.sqlite",
+      "typeVersion": 1,
+      "position": [400, 420]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=⚠ استخراج ناقص ماند ({{ $json.status }}) — اجرا در محاسبهٔ دلتا حساب نشد.",
+        "additionalFields": {}
+      },
+      "id": "notify-fail",
+      "name": "هشدار خطا",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [400, 540]
+    }
+  ],
+  "connections": {
+    "هر روز ۳ بامداد": {
+      "main": [
+        [
+          {
+            "node": "استخراج فارماکوپه",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "استخراج فارماکوپه": {
+      "main": [
+        [
+          {
+            "node": "وضعیت اجراها",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "وضعیت اجراها": {
+      "main": [
+        [
+          {
+            "node": "اجرا موفق بود؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "اجرا موفق بود؟": {
+      "main": [
+        [
+          {
+            "node": "خواندن گزارش دلتا",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "هشدار خطا",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "خواندن گزارش دلتا": {
+      "main": [
+        [
+          {
+            "node": "تغییری هست؟",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "تغییرات قیمت",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "تغییری هست؟": {
+      "main": [
+        [
+          {
+            "node": "اطلاع به داروخانه",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "tamin-pharmacopoeia"
+  }
+}
