@@ -30,6 +30,7 @@ from db.models import (
     Specialty,
 )
 from db.session import get_session
+from finance.base_insurance import calculate_base_insurance
 from rules.engine import (
     CHECK_TITLES,
     STATUS_LABELS,
@@ -185,6 +186,16 @@ class CheckResultOut(BaseModel):
     source: str | None = Field(description="منبع قانون")
 
 
+class BaseInsuranceOut(BaseModel):
+    calculable: bool = Field(description="آیا محاسبه با داده‌های فارماکوپه ممکن بود؟")
+    quantity: float | None = Field(description="تعداد/مقدار قلم نسخه")
+    total_rial: int | None = Field(description="مبلغ کل (ریال)")
+    org_share_rial: int | None = Field(description="سهم سازمان (ریال)")
+    subsidy_rial: int | None = Field(description="یارانه (ریال)")
+    patient_share_rial: int | None = Field(description="سهم بیمار (ریال)")
+    warnings: list[str] = Field(description="هشدارهای محاسبه (دادهٔ ناقص یا ناسازگار)")
+
+
 class ItemEvaluationOut(BaseModel):
     id: int = Field(description="شناسه قلم نسخه")
     drug_code: str = Field(description="کد دارو")
@@ -194,6 +205,9 @@ class ItemEvaluationOut(BaseModel):
     status: str = Field(description="وضعیت کلی قلم")
     status_label: str = Field(description="وضعیت فارسی کلی قلم")
     checks: list[CheckResultOut] = Field(description="نتیجهٔ هر بررسی")
+    base_insurance: BaseInsuranceOut = Field(
+        description="محاسبهٔ مبلغ کل، سهم سازمان، یارانه و سهم بیمار (ریال)"
+    )
 
 
 class PrescriptionEvaluationOut(BaseModel):
@@ -270,6 +284,70 @@ def _check_out(result) -> CheckResultOut:
     )
 
 
+def _base_insurance_out(item: PrescriptionItem,
+                        drug: Drug | None) -> BaseInsuranceOut:
+    quantity = float(item.quantity) if item.quantity is not None else None
+    if drug is None:
+        return BaseInsuranceOut(
+            calculable=False,
+            quantity=quantity,
+            total_rial=None,
+            org_share_rial=None,
+            subsidy_rial=None,
+            patient_share_rial=None,
+            warnings=["دارو در فارماکوپه پیدا نشد؛ محاسبهٔ سهم بیمهٔ پایه ممکن نیست."],
+        )
+
+    missing: list[str] = []
+    if item.quantity is None:
+        missing.append("تعداد/مقدار قلم نسخه مشخص نیست.")
+    if drug.price_without_subsidy is None:
+        missing.append("قیمت دارو بدون یارانه در فارماکوپه ثبت نشده است.")
+    if drug.org_share_percent is None:
+        missing.append("درصد سهم سازمان در فارماکوپه ثبت نشده است.")
+    if drug.org_accepted_total is None:
+        missing.append("جمع مورد قبول سازمان در فارماکوپه ثبت نشده است.")
+
+    if missing:
+        return BaseInsuranceOut(
+            calculable=False,
+            quantity=quantity,
+            total_rial=None,
+            org_share_rial=None,
+            subsidy_rial=None,
+            patient_share_rial=None,
+            warnings=missing,
+        )
+
+    try:
+        result = calculate_base_insurance(
+            drug.price_without_subsidy,
+            drug.org_share_percent,
+            drug.org_accepted_total,
+            item.quantity,
+        )
+    except ValueError as exc:
+        return BaseInsuranceOut(
+            calculable=False,
+            quantity=quantity,
+            total_rial=None,
+            org_share_rial=None,
+            subsidy_rial=None,
+            patient_share_rial=None,
+            warnings=[str(exc)],
+        )
+
+    return BaseInsuranceOut(
+        calculable=True,
+        quantity=float(result.quantity),
+        total_rial=result.total_rial,
+        org_share_rial=result.org_share_rial,
+        subsidy_rial=result.subsidy_rial,
+        patient_share_rial=result.patient_share_rial,
+        warnings=list(result.warnings),
+    )
+
+
 def _item_evaluation(item: PrescriptionItem, drug: Drug | None,
                      rules: list[Rule], today: str) -> ItemEvaluationOut:
     results = evaluate_item(drug, item, rules, today)
@@ -283,6 +361,7 @@ def _item_evaluation(item: PrescriptionItem, drug: Drug | None,
         status=status,
         status_label=STATUS_LABELS[status],
         checks=[_check_out(r) for r in results],
+        base_insurance=_base_insurance_out(item, drug),
     )
 
 

@@ -111,6 +111,28 @@
   .item-title { min-width: 0; }
   .item-code { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
   .item-meta { color: var(--muted); font-size: 13px; margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 14px; }
+  .finance {
+    margin: 10px 0 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #f7faf9;
+  }
+  .finance h4 { margin: 0 0 8px; font-size: 14px; }
+  .finance-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .finance-cell {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .finance-cell .label { display: block; color: var(--muted); font-size: 12px; }
+  .finance-cell .value { display: block; font-weight: 700; font-size: 14px; }
+  .finance-warnings { margin: 8px 0 0; padding: 0 18px 0 0; color: var(--warn-fg); font-size: 13px; }
+  .finance .muted { margin: 0; }
+  @media (max-width: 720px) {
+    .finance-grid { grid-template-columns: repeat(2, 1fr); }
+  }
   .check-row {
     border-top: 1px solid var(--border);
     padding: 10px 0 2px;
@@ -220,6 +242,49 @@
     return make("span", "badge " + (STATUS_CLASS[status] || "unknown"), label || status);
   }
 
+  function formatRial(value) {
+    if (value === null || value === undefined) return "نامشخص";
+    try {
+      return Number(value).toLocaleString("fa-IR") + " ریال";
+    } catch (e) {
+      return String(value) + " ریال";
+    }
+  }
+
+  function renderFinance(bi) {
+    var box = make("div", "finance");
+    box.appendChild(make("h4", null, "محاسبهٔ سهم بیمهٔ پایه (ریال)"));
+    if (!bi) return box;
+
+    if (bi.calculable) {
+      var grid = make("div", "finance-grid");
+      [
+        ["مبلغ کل", bi.total_rial],
+        ["سهم سازمان", bi.org_share_rial],
+        ["یارانه", bi.subsidy_rial],
+        ["سهم بیمار", bi.patient_share_rial]
+      ].forEach(function (pair) {
+        var cell = make("div", "finance-cell");
+        cell.appendChild(make("span", "label", pair[0]));
+        cell.appendChild(make("span", "value", formatRial(pair[1])));
+        grid.appendChild(cell);
+      });
+      box.appendChild(grid);
+    } else {
+      box.appendChild(make("p", "muted",
+        "محاسبهٔ سهم بیمهٔ پایه با داده‌های موجود ممکن نیست."));
+    }
+
+    if (bi.warnings && bi.warnings.length) {
+      var ul = make("ul", "finance-warnings");
+      bi.warnings.forEach(function (warning) {
+        ul.appendChild(make("li", null, warning));
+      });
+      box.appendChild(ul);
+    }
+    return box;
+  }
+
   function showItemResult(kind, text) {
     itemResult.hidden = false;
     itemResult.className = "result " + kind;
@@ -261,6 +326,8 @@
         "نوع تجویز: " + (item.is_electronic === null || item.is_electronic === undefined
           ? "نامشخص" : (item.is_electronic ? "الکترونیک" : "غیرالکترونیک"))));
       card.appendChild(meta);
+
+      card.appendChild(renderFinance(item.base_insurance));
 
       (item.checks || []).forEach(function (check) {
         var row = make("div", "check-row");
