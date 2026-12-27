@@ -27,6 +27,7 @@ on:
     # وقتی خود کد استخراج عوض شد، یک اجرای آزمایشی هم بگیر
     paths:
       - "scraper/**"
+      - "api/**"
       - "tests/**"
       - "schema.sql"
       - "queries.sql"
@@ -53,7 +54,9 @@ jobs:
           cache: pip
 
       - name: نصب وابستگی‌ها
-        run: pip install -r scraper/requirements.txt
+        run: |
+          pip install -r scraper/requirements.txt
+          pip install -r api/requirements-dev.txt
 
       - name: اجرای تست‌ها
         run: python -m pytest tests -q
