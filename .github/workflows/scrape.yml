@@ -27,6 +27,7 @@ on:
     # وقتی خود کد استخراج عوض شد، یک اجرای آزمایشی هم بگیر
     paths:
       - "scraper/**"
+      - "tests/**"
       - "schema.sql"
       - "queries.sql"
       - ".github/workflows/scrape.yml"
@@ -44,15 +45,18 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
 
       - name: نصب وابستگی‌ها
         run: pip install -r scraper/requirements.txt
+
+      - name: اجرای تست‌ها
+        run: python -m pytest tests -q
 
       - name: استخراج
         env:
@@ -63,12 +67,14 @@ jobs:
           if [ "$WITH_SPECS" = "true" ]; then ARGS="$ARGS --with-specialties"; fi
           if [ -n "$PAGES" ]; then ARGS="$ARGS --pages $PAGES"; fi
           python scraper/tamin_scrape.py --db data/tamin.db --out data $ARGS
-
       - name: خلاصهٔ اجرا
         if: always()
         run: |
           {
             echo "## نتیجهٔ استخراج"
+            echo
+            if [ -f data/error.txt ]; then echo '### خطا'; echo '```'; head -c 4000 data/error.txt; echo '```'; fi
+            if [ -f data/quality.md ]; then echo '### کیفیت داده'; head -c 4000 data/quality.md; fi
             echo
             if [ -f data/delta.md ]; then head -c 6000 data/delta.md; else echo "گزارش دلتا ساخته نشد."; fi
             echo
@@ -91,7 +97,7 @@ jobs:
 
       - name: بارگذاری خروجی‌ها
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tamin-data-${{ github.run_number }}
           path: |
@@ -99,7 +105,9 @@ jobs:
             data/drugs.csv
             data/delta.csv
             data/delta.md
+            data/quality.md
             data/codebook.json
+            data/error.txt
           retention-days: 90
           if-no-files-found: warn
 
@@ -113,5 +121,6 @@ jobs:
             echo "تغییری نبود."
           else
             git commit -m "data: استخراج فارماکوپه — اجرای $(date -u +%Y-%m-%dT%H:%MZ)"
+            git pull --rebase origin main
             git push
           fi

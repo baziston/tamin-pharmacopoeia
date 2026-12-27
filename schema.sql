@@ -16,8 +16,11 @@ CREATE TABLE IF NOT EXISTS crawl_run (
     finished_at     TEXT,
     source_url      TEXT NOT NULL,
     page_last_update TEXT,                  -- "آخرین بروزرسانی : S-6" from the page header
-    reported_rows   INTEGER,                -- "2598 ردیف" as the site reports it
-    scraped_rows    INTEGER DEFAULT 0,
+    reported_rows   INTEGER,                -- "2599 ردیف" as the site reports it
+    scraped_rows    INTEGER DEFAULT 0,      -- unique drug codes stored
+    rows_seen       INTEGER DEFAULT 0,      -- every data row parsed (before de-duplication)
+    duplicate_rows  INTEGER DEFAULT 0,      -- rows repeated with identical content
+    conflict_rows   INTEGER DEFAULT 0,      -- codes repeated with different content
     status          TEXT DEFAULT 'running', -- running | ok | partial
     note            TEXT
 );

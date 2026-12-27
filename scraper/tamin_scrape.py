@@ -52,6 +52,7 @@ import re
 import sqlite3
 import sys
 import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -77,6 +78,15 @@ HEADERS = {
 PAGE_OF_RE = re.compile(
     r"صفحه\s*(\d+)\s*از\s*(\d+)\s*\(\s*([\d,]+)\s*ردیف\s*\)")
 DX_RE = re.compile(r"/\*DX\*/\s*\((.*)\)\s*;?\s*$", re.S)
+CODE_RE = re.compile(r"^\d{1,8}$")
+
+# مرحلهٔ جاری اجرا — در گزارش خطا (data/error.txt) نوشته می‌شود.
+STAGE = "شروع"
+
+
+def set_stage(name: str) -> None:
+    global STAGE
+    STAGE = name
 
 
 # --------------------------------------------------------------------------- #
@@ -86,9 +96,17 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+# ارقام فارسی/عربی و حرف عربی «ي» به شکل لاتین/فارسی یکدست می‌شوند.
+_FA_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩ي", "01234567890123456789ی")
+
+
+def norm_fa(text: str) -> str:
+    return (text or "").translate(_FA_TRANS).strip()
+
+
 def to_int(text: str):
-    t = (text or "").strip()
-    if not t or t in {"-", "نيست", "خير"}:
+    t = norm_fa(text)
+    if not t or t in {"-", "نیست", "خیر"}:
         return None
     t = t.replace(",", "").replace("٬", "")
     try:
@@ -98,8 +116,8 @@ def to_int(text: str):
 
 
 def to_float(text: str):
-    t = (text or "").strip().rstrip("%").replace(",", "")
-    if not t or t in {"-", "نيست", "خير"}:
+    t = norm_fa(text).rstrip("%").replace(",", "")
+    if not t or t in {"-", "نیست", "خیر"}:
         return None
     try:
         return float(t)
@@ -108,13 +126,74 @@ def to_float(text: str):
 
 
 def yn(text: str):
-    """'است' / 'بله' -> 1 ، 'نيست' / 'خير' -> 0 ، سایر -> None"""
-    t = (text or "").strip()
+    """'است' / 'بله' -> 1 ، 'نیست' / 'خیر' -> 0 ، سایر -> None"""
+    t = norm_fa(text)
     if t in {"است", "بله", "دارد"}:
         return 1
-    if t in {"نيست", "خير", "ندارد"}:
+    if t in {"نیست", "خیر", "ندارد"}:
         return 0
     return None
+
+
+def _extract_js_string(payload: str, key: str) -> str | None:
+    """استخراج امن مقدار رشته‌ای یک کلید از پاسخ JS بدون eval."""
+    m = re.search(r"['\"]" + re.escape(key) + r"['\"]\s*:\s*(['\"])", payload)
+    if not m:
+        return None
+    quote = m.group(1)
+    i = m.end()
+    buf: list[str] = []
+    n = len(payload)
+    escapes = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f",
+               "0": "\0", "'": "'", '"': '"', "\\": "\\", "/": "/"}
+    while i < n:
+        ch = payload[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = payload[i + 1]
+            if nxt == "u" and i + 5 < n:
+                try:
+                    buf.append(chr(int(payload[i + 2:i + 6], 16)))
+                    i += 6
+                    continue
+                except ValueError:
+                    pass
+            if nxt == "x" and i + 3 < n:
+                try:
+                    buf.append(chr(int(payload[i + 2:i + 4], 16)))
+                    i += 4
+                    continue
+                except ValueError:
+                    pass
+            buf.append(escapes.get(nxt, nxt))
+            i += 2
+            continue
+        if ch == quote:
+            return "".join(buf)
+        buf.append(ch)
+        i += 1
+    return None
+
+
+def parse_dx_payload(payload: str) -> dict:
+    """تجزیهٔ پاسخ DevExpress /*DX*/(...) بدون eval.
+
+    ابتدا با ast.literal_eval (امن) و اگر نامعتبر بود (مثلاً null در پاسخ)
+    با استخراج رشته‌های کلیدهای result/id.
+    """
+    try:
+        obj = ast.literal_eval(payload)
+        if isinstance(obj, dict):
+            return obj
+    except (ValueError, SyntaxError):
+        pass
+    out: dict[str, str] = {}
+    for key in ("result", "id"):
+        val = _extract_js_string(payload, key)
+        if val is not None:
+            out[key] = val
+    if "result" not in out:
+        raise ValueError("پاسخ callback قابل تجزیه نبود")
+    return out
 
 
 def shape_of(name: str):
@@ -139,18 +218,23 @@ class TaminClient:
         self.retries = retries
         self.hidden: dict[str, str] = {}
         self.selects: dict[str, str] = {}
+        self.last_request: str | None = None
+        self.last_status: int | str | None = None
 
     # --- لایهٔ شبکه ------------------------------------------------------- #
     def _req(self, method: str, url: str, **kw):
         last = None
+        self.last_request = f"{method} {url}"
         for attempt in range(self.retries):
             try:
                 r = self.s.request(method, url, timeout=self.timeout, **kw)
+                self.last_status = r.status_code
                 if r.status_code in (200, 302):
                     time.sleep(self.delay)
                     return r
                 last = f"HTTP {r.status_code}"
             except requests.RequestException as exc:      # شبکه قطع/کند
+                self.last_status = type(exc).__name__
                 last = repr(exc)
             time.sleep(min(2 ** attempt, 15))
         raise RuntimeError(f"{method} {url} ناموفق: {last}")
@@ -234,13 +318,13 @@ class TaminClient:
         m = DX_RE.search(txt)
         if not m:
             raise RuntimeError("پاسخ callback قابل تجزیه نبود")
-        # پاسخ DevExpress با ' ساخته شده و JSON معتبر نیست. اول با literal_eval
-        # (امن) و اگر نشد با eval محدود.
+        # پاسخ DevExpress با ' ساخته شده و JSON معتبر نیست؛ تجزیهٔ امن بدون
+        # eval در parse_dx_payload انجام می‌شود.
         payload = m.group(1)
         try:
-            obj = ast.literal_eval(payload)
-        except (ValueError, SyntaxError):
-            obj = eval(payload, {"__builtins__": {}}, {})        # noqa: S307
+            obj = parse_dx_payload(payload)
+        except ValueError as exc:
+            raise RuntimeError(f"پاسخ callback قابل تجزیه نبود: {exc}") from exc
         result = obj.get("result", "")
 
         new_state = None
@@ -321,7 +405,7 @@ def parse_grid(html: str) -> tuple[list[dict], tuple[int, int, int] | None]:
         if len(cells) < 14:
             continue
         raw = [c.get_text(" ", strip=True) for c in cells]
-        if not re.match(r"^\d{4,6}$", raw[0] or ""):
+        if not CODE_RE.match(raw[0] or ""):
             continue          # ردیف خالی / جمع‌بندی
         rows.append({
             "code": raw[0],
@@ -368,7 +452,21 @@ def open_db(path: Path) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA synchronous=NORMAL")
     con.executescript(DDL.read_text(encoding="utf-8"))
+    _migrate(con)
     return con
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    """ستون‌های تازهٔ crawl_run را به دیتابیس‌های قدیمی اضافه می‌کند."""
+    have = {r["name"] for r in con.execute("PRAGMA table_info(crawl_run)")}
+    for col, ddl in (
+        ("rows_seen", "INTEGER DEFAULT 0"),
+        ("duplicate_rows", "INTEGER DEFAULT 0"),
+        ("conflict_rows", "INTEGER DEFAULT 0"),
+    ):
+        if col not in have:
+            con.execute(f"ALTER TABLE crawl_run ADD COLUMN {col} {ddl}")
+    con.commit()
 
 
 SNAP_FIELDS = [
@@ -379,9 +477,50 @@ SNAP_FIELDS = [
 ]
 
 
+class RowCollector:
+    """ردیف‌های خوانده‌شده را بر اساس کد دارو جمع می‌کند.
+
+    سایت تعداد «ردیف» را اعلام می‌کند، نه تعداد کد یکتا. اگر یک کد بیش از
+    یک بار با محتوای یکسان آمده باشد فقط یک بار ذخیره می‌شود؛ اگر محتوایش
+    متفاوت باشد، مغایرت ثبت می‌شود (رکورد اول نگه داشته می‌شود و در گزارش
+    کیفیت داده می‌آید) تا هیچ ردیفی بی‌صدا حذف نشود.
+    """
+
+    def __init__(self):
+        self.by_code: dict[str, dict] = {}
+        self.rows_seen = 0
+        self.duplicate_rows = 0
+        self.conflicts: list[dict] = []
+
+    def add(self, rows: list[dict]) -> None:
+        for rec in rows:
+            self.rows_seen += 1
+            code = rec["code"]
+            prev = self.by_code.get(code)
+            if prev is None:
+                self.by_code[code] = rec
+                continue
+            diff = [f for f in SNAP_FIELDS if prev.get(f) != rec.get(f)]
+            if diff:
+                self.conflicts.append({
+                    "code": code,
+                    "name": rec.get("name"),
+                    "fields": diff,
+                    "first": {f: prev.get(f) for f in diff},
+                    "other": {f: rec.get(f) for f in diff},
+                })
+            else:
+                self.duplicate_rows += 1
+
+    @property
+    def conflict_rows(self) -> int:
+        return len(self.conflicts)
+
+
 def save_run(con: sqlite3.Connection, run_id: int, drugs: list[dict],
              last_update: str | None, reported_rows: int | None,
-             sample: bool = False):
+             stats: dict | None = None, sample: bool = False):
+    stats = stats or {}
     ts = now_iso()
     con.executemany(
         f"INSERT OR REPLACE INTO drug_snapshot (run_id,{','.join(SNAP_FIELDS)}) "
@@ -422,17 +561,26 @@ def save_run(con: sqlite3.Connection, run_id: int, drugs: list[dict],
              d.get("gov_subsidy"), d.get("org_accepted_total"),
              run_id, run_id, ts],
         )
-    # اگر استخراج ناقص بود، اجرا را 'ok' علامت نزن؛ وگرنه دلتای بعدی پر از
-    # «داروی حذف‌شده» کاذب می‌شود.
+    # فقط اجرای کاملی که تعداد ردیف‌های خوانده‌شده‌اش دقیقاً با عدد اعلام‌شدهٔ
+    # سایت برابر است «ok» می‌شود؛ هر نمونه/فیلتر/کم‌خوانده «partial» است تا
+    # دلتای بعدی پر از «داروی حذف‌شده» کاذب نشود.
+    rows_seen = stats.get("rows_seen", len(drugs))
     if sample:
-        status = "partial"
+        status, note = "partial", "نمونه یا فیلترشده"
+    elif not reported_rows:
+        status, note = "partial", "عدد اعلام‌شدهٔ سایت خوانده نشد"
+    elif rows_seen == reported_rows:
+        status, note = "ok", None
     else:
-        complete = not reported_rows or len(drugs) >= reported_rows * 0.9
-        status = "ok" if complete else "partial"
+        status = "partial"
+        note = f"{rows_seen} ردیف از {reported_rows} ردیف اعلام‌شده خوانده شد"
     con.execute(
         "UPDATE crawl_run SET finished_at=?, page_last_update=?, reported_rows=?,"
-        " scraped_rows=?, status=? WHERE run_id=?",
-        (ts, last_update, reported_rows, len(drugs), status, run_id),
+        " scraped_rows=?, rows_seen=?, duplicate_rows=?, conflict_rows=?,"
+        " status=?, note=? WHERE run_id=?",
+        (ts, last_update, reported_rows, len(drugs), rows_seen,
+         stats.get("duplicate_rows", 0), stats.get("conflict_rows", 0),
+         status, note, run_id),
     )
     con.commit()
     return status
@@ -526,6 +674,32 @@ def export(con: sqlite3.Connection, out_dir: Path, current_run: int | None = Non
     return changes
 
 
+def write_quality_report(out_dir: Path, run_id: int, stats: dict) -> Path:
+    """گزارش کیفیت داده: تطبیق ردیف‌های خوانده‌شده با عدد اعلام‌شدهٔ سایت."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f"# گزارش کیفیت داده — اجرای #{run_id}",
+        "",
+        f"- زمان: {now_iso()}",
+        f"- ردیف اعلام‌شدهٔ سایت: {stats.get('reported_rows')}",
+        f"- ردیف خوانده‌شده (پیش از حذف تکراری): {stats.get('rows_seen', 0)}",
+        f"- کد داروی یکتای ذخیره‌شده: {stats.get('unique_codes', 0)}",
+        f"- ردیف تکراری با محتوای یکسان: {stats.get('duplicate_rows', 0)}",
+        f"- کد تکراری با محتوای متفاوت (رکورد اول نگه داشته شد): {stats.get('conflict_rows', 0)}",
+        f"- صفحه‌های خوانده‌شده: {stats.get('pages_read', 0)} از {stats.get('pages_total')}",
+    ]
+    conflicts = stats.get("conflicts") or []
+    if conflicts:
+        lines += ["", "## مغایرت‌های کد تکراری", ""]
+        for c in conflicts[:200]:
+            lines.append(f"- `{c['code']}` {c.get('name')}: فیلدهای متفاوت {', '.join(c['fields'])}")
+        if len(conflicts) > 200:
+            lines.append(f"- … و {len(conflicts) - 200} مورد دیگر")
+    path = out_dir / "quality.md"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 # --------------------------------------------------------------------------- #
 # اجرای اصلی
 # --------------------------------------------------------------------------- #
@@ -560,14 +734,15 @@ def crawl(client: TaminClient, page_range: tuple[int, int] | None,
 
     lo, hi = page_range or (1, page_total)
     hi = min(hi, page_total)
-    collected: dict[str, dict] = {}
+    collector = RowCollector()
+    pages_read = 0
 
     def take(batch):
-        for rec in batch:
-            if lo <= page_no <= hi:
-                collected[rec["code"]] = rec
+        if lo <= page_no <= hi:
+            collector.add(batch)
 
     take(rows)
+    pages_read += 1
 
     stalled = 0
     while page_no < hi:
@@ -610,14 +785,26 @@ def crawl(client: TaminClient, page_range: tuple[int, int] | None,
 
         stalled = 0
         page_no = page_meta[0]
+        pages_read += 1
         take(batch)
         if page_no % 10 == 0 or page_no == hi:
-            progress(f"  صفحهٔ {page_no}/{hi} — {len(collected)} دارو")
+            progress(f"  صفحهٔ {page_no}/{hi} — {len(collector.by_code)} دارو")
 
-    drugs = sorted(collected.values(), key=lambda d: d["code"])
-    if page_range is None and len(drugs) < total_rows * 0.9:
-        progress(f"  ⚠ فقط {len(drugs)} از {total_rows} ردیف گرفته شد — "
-                 f"اجرا «partial» ثبت می‌شود و در دلتا حساب نمی‌شود")
+    drugs = sorted(collector.by_code.values(), key=lambda d: d["code"])
+    stat = {
+        "rows_seen": collector.rows_seen,
+        "duplicate_rows": collector.duplicate_rows,
+        "conflict_rows": collector.conflict_rows,
+        "conflicts": collector.conflicts,
+        "unique_codes": len(drugs),
+        "reported_rows": total_rows,
+        "pages_read": pages_read,
+        "pages_total": page_total,
+        "filtered": bool(filters),
+    }
+    if page_range is None and not filters and collector.rows_seen != total_rows:
+        progress(f"  ⚠ {collector.rows_seen} ردیف از {total_rows} ردیف اعلام‌شده خوانده شد "
+                 f"({len(drugs)} کد یکتا) — اجرا «partial» ثبت می‌شود")
 
     if with_specialties:
         progress(f"دریافت تخصص‌ها برای {len(drugs)} دارو (این بخش کند است)")
@@ -626,7 +813,25 @@ def crawl(client: TaminClient, page_range: tuple[int, int] | None,
             if i % 50 == 0:
                 progress(f"  تخصص‌ها: {i}/{len(drugs)}")
 
-    return drugs, codebooks, last_update, total_rows
+    return drugs, codebooks, last_update, total_rows, stat
+
+
+def write_error_report(path: Path, exc: BaseException, client: "TaminClient | None" = None) -> None:
+    """گزارش خوانای آخرین شکست؛ در data/error.txt می‌نشیند و در CI هم upload می‌شود."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f"زمان (UTC): {now_iso()}",
+        f"مرحله: {STAGE}",
+        f"نوع خطا: {type(exc).__name__}",
+        f"پیام: {exc}",
+    ]
+    if client is not None:
+        lines.append(f"درخواست آخر: {client.last_request or '-'}")
+        lines.append(f"وضعیت آخر: {client.last_status or '-'}")
+    lines.append("")
+    lines.append("traceback:")
+    lines.append("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def main(argv: Iterable[str] | None = None) -> int:
@@ -644,6 +849,11 @@ def main(argv: Iterable[str] | None = None) -> int:
                     help="چند اجرا در پایگاه داده نگه داشته شود (۰ = همه)")
     args = ap.parse_args(argv)
 
+    out_dir = Path(args.out)
+    error_path = out_dir / "error.txt"
+    if error_path.exists():
+        error_path.unlink()  # خطای اجرای قبلی نباید برای اجرای موفق بماند
+
     filters: dict[str, str] = {}
     for raw in args.filter:
         if "=" in raw:
@@ -651,65 +861,78 @@ def main(argv: Iterable[str] | None = None) -> int:
             filters[k] = v
 
     client = TaminClient(delay=args.delay)
-    drugs, codebooks, last_update, total_rows = crawl(
-        client, parse_pages(args.pages), filters, args.with_specialties)
+    try:
+        set_stage("دریافت کاتالوگ")
+        drugs, codebooks, last_update, total_rows, stat = crawl(
+            client, parse_pages(args.pages), filters, args.with_specialties)
 
-    db_path = Path(args.db)
-    con = open_db(db_path)
-    run_id = con.execute(
-        "INSERT INTO crawl_run (started_at, source_url) VALUES (?,?)",
-        (now_iso(), BASE)).lastrowid
+        set_stage("ذخیره در پایگاه داده")
+        db_path = Path(args.db)
+        con = open_db(db_path)
+        run_id = con.execute(
+            "INSERT INTO crawl_run (started_at, source_url) VALUES (?,?)",
+            (now_iso(), BASE)).lastrowid
 
-    status = save_run(con, run_id, drugs, last_update, total_rows,
-                      sample=args.pages is not None)
+        status = save_run(con, run_id, drugs, last_update, total_rows,
+                          stats=stat,
+                          sample=args.pages is not None or bool(filters))
 
-    for name, items in codebooks.items():
-        con.executemany(
-            "INSERT OR REPLACE INTO codebook (run_id,list_name,value,label) "
-            "VALUES (?,?,?,?)",
-            [(run_id, name, i["value"], i["label"]) for i in items])
-    con.commit()
-
-    # تخصص‌ها
-    if args.with_specialties:
-        for d in drugs:
-            for rel, rows in d.get("_specialties", {}).items():
-                for row in rows:
-                    con.execute(
-                        "INSERT OR REPLACE INTO specialty (code,name,name_norm) "
-                        "VALUES (?,?,?)",
-                        (row["code"], row["name"], norm_name(row["name"])))
-                    con.execute(
-                        "INSERT OR REPLACE INTO drug_specialty "
-                        "(drug_code,specialty_code,relation,status,status_date,run_id)"
-                        " VALUES (?,?,?,?,?,?)",
-                        (d["code"], row["code"], rel, row["status"],
-                         row["status_date"], run_id))
+        for name, items in codebooks.items():
+            con.executemany(
+                "INSERT OR REPLACE INTO codebook (run_id,list_name,value,label) "
+                "VALUES (?,?,?,?)",
+                [(run_id, name, i["value"], i["label"]) for i in items])
         con.commit()
 
-    changes = export(con, Path(args.out), current_run=run_id)
-
-    if args.keep_runs > 0:
-        old = [r["run_id"] for r in con.execute(
-            "SELECT run_id FROM crawl_run ORDER BY run_id DESC LIMIT -1 OFFSET ?",
-            (args.keep_runs,))]
-        for rid in old:
-            con.execute("DELETE FROM drug_snapshot WHERE run_id=?", (rid,))
-            con.execute("DELETE FROM codebook WHERE run_id=?", (rid,))
-            con.execute("DELETE FROM crawl_run WHERE run_id=?", (rid,))
-        if old:
+        # تخصص‌ها
+        if args.with_specialties:
+            set_stage("ذخیرهٔ تخصص‌ها")
+            for d in drugs:
+                for rel, rows in d.get("_specialties", {}).items():
+                    for row in rows:
+                        con.execute(
+                            "INSERT OR REPLACE INTO specialty (code,name,name_norm) "
+                            "VALUES (?,?,?)",
+                            (row["code"], row["name"], norm_name(row["name"])))
+                        con.execute(
+                            "INSERT OR REPLACE INTO drug_specialty "
+                            "(drug_code,specialty_code,relation,status,status_date,run_id)"
+                            " VALUES (?,?,?,?,?,?)",
+                            (d["code"], row["code"], rel, row["status"],
+                             row["status_date"], run_id))
             con.commit()
-            print(f"{len(old)} اجرای قدیمی از پایگاه داده پاک شد.")
 
-    (Path(args.out) / "codebook.json").write_text(
-        json.dumps(codebooks, ensure_ascii=False, indent=2), encoding="utf-8")
+        set_stage("نوشتن خروجی‌ها")
+        changes = export(con, out_dir, current_run=run_id)
+        quality_path = write_quality_report(out_dir, run_id, stat)
+
+        if args.keep_runs > 0:
+            old = [r["run_id"] for r in con.execute(
+                "SELECT run_id FROM crawl_run ORDER BY run_id DESC LIMIT -1 OFFSET ?",
+                (args.keep_runs,))]
+            for rid in old:
+                con.execute("DELETE FROM drug_snapshot WHERE run_id=?", (rid,))
+                con.execute("DELETE FROM codebook WHERE run_id=?", (rid,))
+                con.execute("DELETE FROM crawl_run WHERE run_id=?", (rid,))
+            if old:
+                con.commit()
+                print(f"{len(old)} اجرای قدیمی از پایگاه داده پاک شد.")
+
+        (out_dir / "codebook.json").write_text(
+            json.dumps(codebooks, ensure_ascii=False, indent=2), encoding="utf-8")
+        con.close()
+    except Exception as exc:  # noqa: BLE001 — گزارش خوانا برای CI و کاربر
+        write_error_report(error_path, exc, client)
+        print(f"خطا در مرحلهٔ «{STAGE}»: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"گزارش خطا: {error_path}", file=sys.stderr)
+        return 1
 
     print(f"\n{len(drugs)} دارو در {db_path} ذخیره شد (اجرای #{run_id}، وضعیت: {status}).")
+    print(f"کیفیت داده: {quality_path}")
     if status != "ok":
         print("⚠ استخراج کامل نبود؛ این اجرا در محاسبهٔ دلتا نادیده گرفته می‌شود.")
     if changes is not None:
         print(f"{len(changes)} تغییر نسبت به اجرای قبلی -> {args.out}/delta.md")
-    con.close()
     return 0
 
 
