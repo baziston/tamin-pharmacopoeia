@@ -142,6 +142,28 @@ class Prescription(Base):
         String(32), nullable=False, server_default="pending_retrieval"
     )
     created_at: Mapped[str] = mapped_column(String, nullable=False)
+    supplementary_contract_id: Mapped[int | None] = mapped_column(
+        ForeignKey("supplementary_contract.id", ondelete="SET NULL",
+                   name="fk_prescription_contract"),
+        nullable=True,
+    )
+
+
+class SupplementaryContract(Base):
+    """قرارداد بیمهٔ تکمیلی (Rasa TPA، دی، پارسیان، نفت و ...)."""
+
+    __tablename__ = "supplementary_contract"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    insurer: Mapped[str] = mapped_column(String(100), nullable=False)
+    coverage_cap_rial: Mapped[int] = mapped_column(Integer, nullable=False)
+    franchise_percent: Mapped[Decimal] = mapped_column(
+        Numeric(5, 2), nullable=False, server_default="0"
+    )
+    excluded_drug_codes: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
+    updated_at: Mapped[str] = mapped_column(String, nullable=False)
 
 
 class PrescriptionItem(Base):

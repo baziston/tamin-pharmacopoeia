@@ -10,13 +10,34 @@ import os
 from pathlib import Path
 from typing import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from .models import Base
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# ستون‌هایی که بعداً به جدول‌های SQLite محلی اضافه شده‌اند؛ چون create_all
+# ستون جدید به جدول موجود اضافه نمی‌کند، اینجا تکمیل می‌شوند.
+_SQLITE_ADDED_COLUMNS = {
+    "prescription": {
+        "supplementary_contract_id":
+            "ALTER TABLE prescription ADD COLUMN supplementary_contract_id INTEGER",
+    },
+}
+
+
+def _ensure_sqlite_columns(engine: Engine) -> None:
+    inspector = inspect(engine)
+    for table, columns in _SQLITE_ADDED_COLUMNS.items():
+        if not inspector.has_table(table):
+            continue
+        existing = {column["name"] for column in inspector.get_columns(table)}
+        for name, ddl in columns.items():
+            if name not in existing:
+                with engine.begin() as connection:
+                    connection.execute(text(ddl))
 
 
 def sqlite_path() -> Path:
@@ -47,6 +68,7 @@ def get_engine(url: str | None = None) -> Engine:
         engine = create_engine(url, pool_pre_ping=True)
         if engine.dialect.name == "sqlite":
             Base.metadata.create_all(engine)
+            _ensure_sqlite_columns(engine)
         _engines[url] = engine
     return engine
 

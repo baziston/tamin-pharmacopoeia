@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>قراردادهای بیمهٔ تکمیلی — فارماکوپهٔ تأمین اجتماعی</title>
+<style>
+  :root {
+    --bg: #f5f7f9;
+    --card: #ffffff;
+    --text: #1f2933;
+    --muted: #5f6b76;
+    --border: #d5dce3;
+    --primary: #0f6b5c;
+    --primary-hover: #0c574b;
+    --ok-bg: #e6f4ea;
+    --ok-fg: #1e5c2f;
+    --err-bg: #fdecea;
+    --err-fg: #8c1d18;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+    padding: 24px 16px 48px;
+    line-height: 1.8;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 22px;
+    box-shadow: 0 4px 18px rgba(31, 41, 51, 0.06);
+    margin-bottom: 20px;
+  }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  h1 { font-size: 21px; margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 14px; }
+  a { color: var(--primary); font-weight: 600; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field.full { grid-column: 1 / -1; }
+  label { font-size: 14px; font-weight: 600; }
+  input, textarea {
+    font: inherit;
+    font-size: 15px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+    width: 100%;
+  }
+  textarea { min-height: 72px; resize: vertical; }
+  input:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  button {
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    padding: 10px 18px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--primary-hover); }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  button.secondary { background: #e7edf2; color: var(--text); }
+  .result { margin-top: 14px; padding: 10px 14px; border-radius: 10px; font-size: 14px; }
+  .result.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .result.error { background: var(--err-bg); color: var(--err-fg); }
+  .empty { color: var(--muted); padding: 10px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: right; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .codes { font-family: inherit; direction: ltr; unicode-bidi: embed; color: var(--muted); }
+  .edit-btn { padding: 6px 12px; font-size: 13px; background: #e7edf2; color: var(--text); }
+  @media (max-width: 720px) {
+    .form-grid { grid-template-columns: 1fr; }
+    table { display: block; overflow-x: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section class="card">
+    <div class="head">
+      <h1>قراردادهای بیمهٔ تکمیلی</h1>
+      <a href="/prescriptions/new">بازگشت به ثبت نسخه</a>
+    </div>
+    <p class="hint">قراردادهای Rasa TPA، بیمهٔ دی، پارسیان، نفت و سایر بیمه‌های تکمیلی را اینجا ثبت و ویرایش کنید.</p>
+  </section>
+
+  <section class="card">
+    <h2 id="form-title">ثبت قرارداد جدید</h2>
+    <form id="contract-form" novalidate>
+      <div class="form-grid">
+        <div class="field">
+          <label for="name">نام قرارداد</label>
+          <input id="name" type="text" required maxlength="200" placeholder="مثلاً قرارداد بیمهٔ تکمیلی ۱۴۰۴">
+        </div>
+        <div class="field">
+          <label for="insurer">بیمه‌گر / TPA</label>
+          <input id="insurer" type="text" required maxlength="100" list="insurers" placeholder="مثلاً Rasa TPA">
+          <datalist id="insurers">
+            <option value="Rasa TPA"></option>
+            <option value="بیمهٔ دی"></option>
+            <option value="بیمهٔ پارسیان"></option>
+            <option value="بیمهٔ نفت"></option>
+          </datalist>
+        </div>
+        <div class="field">
+          <label for="coverage_cap">سقف تعهد (ریال)</label>
+          <input id="coverage_cap" type="text" inputmode="numeric" required placeholder="مثلاً 50000000">
+        </div>
+        <div class="field">
+          <label for="franchise">فرانشیز (درصد)</label>
+          <input id="franchise" type="text" inputmode="decimal" required placeholder="مثلاً 30">
+        </div>
+        <div class="field full">
+          <label for="excluded">داروهای مستثنا (کد دارو)</label>
+          <textarea id="excluded" placeholder="کدها را با ویرگول یا خط جدید جدا کنید؛ خالی یعنی بدون استثنا"></textarea>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="submit" id="submit-btn">ثبت قرارداد</button>
+        <button type="button" id="cancel-btn" class="secondary" hidden>انصراف از ویرایش</button>
+      </div>
+    </form>
+    <div id="form-result" class="result" role="status" aria-live="polite" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>قراردادهای ثبت‌شده</h2>
+    <div id="contracts-list"><p class="empty">در حال بارگذاری…</p></div>
+  </section>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var FAR = "\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9";
+  var ARB = "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669";
+
+  var form = document.getElementById("contract-form");
+  var formTitle = document.getElementById("form-title");
+  var nameInput = document.getElementById("name");
+  var insurerInput = document.getElementById("insurer");
+  var capInput = document.getElementById("coverage_cap");
+  var franchiseInput = document.getElementById("franchise");
+  var excludedInput = document.getElementById("excluded");
+  var submitBtn = document.getElementById("submit-btn");
+  var cancelBtn = document.getElementById("cancel-btn");
+  var formResult = document.getElementById("form-result");
+  var listBox = document.getElementById("contracts-list");
+  var editingId = null;
+  var contracts = [];
+
+  function normalizeDigits(value) {
+    var out = "";
+    for (var i = 0; i < value.length; i++) {
+      var ch = value.charAt(i);
+      var fi = FAR.indexOf(ch);
+      var ai = ARB.indexOf(ch);
+      if (fi >= 0) out += String(fi);
+      else if (ai >= 0) out += String(ai);
+      else out += ch;
+    }
+    return out;
+  }
+
+  function make(tag, className, text) {
+    var el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = text;
+    return el;
+  }
+
+  function formatRial(value) {
+    try { return Number(value).toLocaleString("fa-IR") + " ریال"; }
+    catch (e) { return String(value) + " ریال"; }
+  }
+
+  function formatPercent(value) {
+    var number = Number(value);
+    return (isFinite(number) ? number.toLocaleString("fa-IR") : String(value)) + "٪";
+  }
+
+  function showFormResult(kind, text) {
+    formResult.hidden = false;
+    formResult.className = "result " + kind;
+    formResult.textContent = text;
+  }
+
+  function resetForm() {
+    editingId = null;
+    form.reset();
+    formTitle.textContent = "ثبت قرارداد جدید";
+    submitBtn.textContent = "ثبت قرارداد";
+    cancelBtn.hidden = true;
+  }
+
+  function startEdit(contract) {
+    editingId = contract.id;
+    nameInput.value = contract.name;
+    insurerInput.value = contract.insurer;
+    capInput.value = String(contract.coverage_cap_rial);
+    franchiseInput.value = String(contract.franchise_percent);
+    excludedInput.value = (contract.excluded_drug_codes || []).join(", ");
+    formTitle.textContent = "ویرایش قرارداد: " + contract.name;
+    submitBtn.textContent = "ذخیرهٔ تغییرات";
+    cancelBtn.hidden = false;
+    formResult.hidden = true;
+    window.scrollTo(0, 0);
+    nameInput.focus();
+  }
+
+  function renderList() {
+    listBox.innerHTML = "";
+    if (!contracts.length) {
+      listBox.appendChild(make("p", "empty", "هنوز قراردادی ثبت نشده است."));
+      return;
+    }
+
+    var table = make("table", null);
+    var thead = make("thead");
+    var headRow = make("tr");
+    ["نام قرارداد", "بیمه‌گر / TPA", "سقف تعهد", "فرانشیز", "داروهای مستثنا", ""].forEach(function (title) {
+      headRow.appendChild(make("th", null, title));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    var tbody = make("tbody");
+    contracts.forEach(function (contract) {
+      var row = make("tr");
+      row.appendChild(make("td", null, contract.name));
+      row.appendChild(make("td", null, contract.insurer));
+      row.appendChild(make("td", null, formatRial(contract.coverage_cap_rial)));
+      row.appendChild(make("td", null, formatPercent(contract.franchise_percent)));
+      var codes = contract.excluded_drug_codes || [];
+      row.appendChild(make("td", "codes", codes.length ? codes.join("، ") : "—"));
+      var actionCell = make("td");
+      var editBtn = make("button", "edit-btn", "ویرایش");
+      editBtn.type = "button";
+      editBtn.addEventListener("click", function () { startEdit(contract); });
+      actionCell.appendChild(editBtn);
+      row.appendChild(actionCell);
+      tbody.appendChild(row);
+    });
+    table.appendChild(tbody);
+    listBox.appendChild(table);
+  }
+
+  function loadContracts() {
+    fetch("/api/v1/supplementary-contracts")
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            throw new Error(typeof data.detail === "string"
+              ? data.detail : "بارگذاری قراردادها ناموفق بود.");
+          }
+          contracts = Array.isArray(data) ? data : [];
+          renderList();
+        });
+      })
+      .catch(function (err) {
+        listBox.innerHTML = "";
+        listBox.appendChild(make("p", "empty", err.message || "ارتباط با سرور برقرار نشد."));
+      });
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    formResult.hidden = true;
+
+    var name = nameInput.value.trim();
+    var insurer = insurerInput.value.trim();
+    var capText = normalizeDigits(capInput.value).trim();
+    var franchiseText = normalizeDigits(franchiseInput.value).trim();
+
+    if (!name) { showFormResult("error", "نام قرارداد را وارد کنید."); nameInput.focus(); return; }
+    if (!insurer) { showFormResult("error", "نام بیمه‌گر / TPA را وارد کنید."); insurerInput.focus(); return; }
+    if (!capText || !/^\d+$/.test(capText)) {
+      showFormResult("error", "سقف تعهد را به ریال و به‌صورت عدد صحیح وارد کنید.");
+      capInput.focus(); return;
+    }
+    if (franchiseText === "") franchiseText = "0";
+    if (!/^\d+(\.\d+)?$/.test(franchiseText)) {
+      showFormResult("error", "فرانشیز را به‌صورت درصد وارد کنید.");
+      franchiseInput.focus(); return;
+    }
+
+    var codes = excludedInput.value
+      .split(/[\n,،]+/)
+      .map(function (part) { return normalizeDigits(part).trim(); })
+      .filter(function (part) { return part.length > 0; });
+
+    var payload = {
+      name: name,
+      insurer: insurer,
+      coverage_cap_rial: parseInt(capText, 10),
+      franchise_percent: franchiseText,
+      excluded_drug_codes: codes
+    };
+
+    var url = "/api/v1/supplementary-contracts";
+    var method = "POST";
+    if (editingId !== null) {
+      url += "/" + editingId;
+      method = "PUT";
+    }
+
+    submitBtn.disabled = true;
+    fetch(url, {
+      method: method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (res.ok) {
+            showFormResult("ok", editingId !== null
+              ? "تغییرات قرارداد ذخیره شد."
+              : "قرارداد ثبت شد.");
+            resetForm();
+            loadContracts();
+          } else {
+            showFormResult("error", typeof data.detail === "string"
+              ? data.detail : "اطلاعات قرارداد نامعتبر است.");
+          }
+        });
+      })
+      .catch(function () {
+        showFormResult("error", "ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+      })
+      .then(function () { submitBtn.disabled = false; });
+  });
+
+  cancelBtn.addEventListener("click", function () {
+    resetForm();
+    formResult.hidden = true;
+  });
+
+  loadContracts();
+})();
+</script>
+</body>
+</html>

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Annotated
 
@@ -28,9 +28,14 @@ from db.models import (
     PrescriptionItem,
     Rule,
     Specialty,
+    SupplementaryContract,
 )
 from db.session import get_session
 from finance.base_insurance import calculate_base_insurance
+from finance.supplementary import (
+    calculate_supplementary,
+    calculate_without_contract,
+)
 from rules.engine import (
     CHECK_TITLES,
     STATUS_LABELS,
@@ -45,6 +50,7 @@ from .validation import normalize_digits, validate_national_code
 PRESCRIPTION_FORM = Path(__file__).resolve().parent / "static" / "prescription_new.html"
 PRESCRIPTION_DETAIL = (Path(__file__).resolve().parent / "static"
                        / "prescription_detail.html")
+CONTRACTS_PAGE = Path(__file__).resolve().parent / "static" / "contracts.html"
 
 PRESCRIPTION_STATUS_LABELS = {
     "pending_retrieval": "در انتظار دریافت",
@@ -196,6 +202,55 @@ class BaseInsuranceOut(BaseModel):
     warnings: list[str] = Field(description="هشدارهای محاسبه (دادهٔ ناقص یا ناسازگار)")
 
 
+class SupplementaryContractIn(BaseModel):
+    name: str = Field(description="نام قرارداد")
+    insurer: str = Field(description="بیمه‌گر / TPA (مثلاً Rasa TPA، بیمهٔ دی، پارسیان، نفت)")
+    coverage_cap_rial: int = Field(description="سقف تعهد قرارداد (ریال)")
+    franchise_percent: Decimal = Field(description="فرانشیز (درصد از سهم بیمار بیمهٔ پایه)")
+    excluded_drug_codes: list[str] = Field(
+        default_factory=list,
+        description="کد داروهای مستثنا در این قرارداد",
+    )
+
+
+class SupplementaryContractOut(BaseModel):
+    id: int = Field(description="شناسه قرارداد")
+    name: str = Field(description="نام قرارداد")
+    insurer: str = Field(description="بیمه‌گر / TPA")
+    coverage_cap_rial: int = Field(description="سقف تعهد (ریال)")
+    franchise_percent: float = Field(description="فرانشیز (درصد)")
+    excluded_drug_codes: list[str] = Field(description="کد داروهای مستثنا")
+    created_at: str = Field(description="زمان ثبت (ISO-8601 UTC)")
+    updated_at: str = Field(description="زمان آخرین ویرایش (ISO-8601 UTC)")
+
+
+class SupplementaryAssignment(BaseModel):
+    contract_id: int | None = Field(
+        default=None, description="شناسه قرارداد بیمهٔ تکمیلی؛ خالی یعنی بدون بیمهٔ تکمیلی"
+    )
+
+
+class SupplementaryItemOut(BaseModel):
+    drug_code: str = Field(description="کد دارو")
+    excluded: bool = Field(description="آیا دارو در استثناهای قرارداد است؟")
+    base_patient_share_rial: int | None = Field(description="سهم بیمار بیمهٔ پایه (ریال)")
+    supplementary_share_rial: int | None = Field(description="سهم بیمهٔ تکمیلی (ریال)")
+    final_patient_share_rial: int | None = Field(description="سهم نهایی بیمار (ریال)")
+    warnings: list[str] = Field(description="هشدارهای محاسبه برای این قلم")
+
+
+class SupplementarySummaryOut(BaseModel):
+    contract_id: int | None = Field(description="شناسه قرارداد اعمال‌شده")
+    contract_name: str | None = Field(description="نام قرارداد اعمال‌شده")
+    coverage_cap_rial: int | None = Field(description="سقف تعهد قرارداد (ریال)")
+    franchise_percent: float | None = Field(description="فرانشیز قرارداد (درصد)")
+    total_base_patient_share_rial: int | None = Field(description="جمع سهم بیمار بیمهٔ پایه (ریال)")
+    total_supplementary_rial: int | None = Field(description="جمع سهم بیمهٔ تکمیلی (ریال)")
+    total_final_patient_share_rial: int | None = Field(description="جمع سهم نهایی بیمار (ریال)")
+    remaining_cap_rial: int | None = Field(description="سقف باقی‌ماندهٔ قرارداد (ریال)")
+    warnings: list[str] = Field(description="هشدارهای محاسبه در سطح نسخه")
+
+
 class ItemEvaluationOut(BaseModel):
     id: int = Field(description="شناسه قلم نسخه")
     drug_code: str = Field(description="کد دارو")
@@ -208,6 +263,9 @@ class ItemEvaluationOut(BaseModel):
     base_insurance: BaseInsuranceOut = Field(
         description="محاسبهٔ مبلغ کل، سهم سازمان، یارانه و سهم بیمار (ریال)"
     )
+    supplementary: SupplementaryItemOut = Field(
+        description="سهم بیمهٔ تکمیلی و سهم نهایی بیمار (ریال)"
+    )
 
 
 class PrescriptionEvaluationOut(BaseModel):
@@ -216,6 +274,9 @@ class PrescriptionEvaluationOut(BaseModel):
     status: str = Field(description="کد وضعیت نسخه")
     status_label: str = Field(description="وضعیت فارسی نسخه")
     items: list[ItemEvaluationOut] = Field(description="اقلام نسخه و نتیجهٔ بررسی")
+    supplementary_summary: SupplementarySummaryOut = Field(
+        description="خلاصهٔ سهم بیمهٔ تکمیلی و سهم نهایی بیمار (ریال)"
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -348,20 +409,168 @@ def _base_insurance_out(item: PrescriptionItem,
     )
 
 
-def _item_evaluation(item: PrescriptionItem, drug: Drug | None,
-                     rules: list[Rule], today: str) -> ItemEvaluationOut:
-    results = evaluate_item(drug, item, rules, today)
-    status = aggregate_status(results)
-    return ItemEvaluationOut(
-        id=item.id,
-        drug_code=item.drug_code,
-        drug_name=drug.name if drug is not None else None,
-        quantity=float(item.quantity) if item.quantity is not None else None,
-        is_electronic=item.is_electronic,
-        status=status,
-        status_label=STATUS_LABELS[status],
-        checks=[_check_out(r) for r in results],
-        base_insurance=_base_insurance_out(item, drug),
+def _contract_codes(contract: SupplementaryContract) -> list[str]:
+    try:
+        parsed = json.loads(contract.excluded_drug_codes or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [str(code) for code in parsed if str(code).strip()]
+
+
+def _contract_out(contract: SupplementaryContract) -> SupplementaryContractOut:
+    return SupplementaryContractOut(
+        id=contract.id,
+        name=contract.name,
+        insurer=contract.insurer,
+        coverage_cap_rial=contract.coverage_cap_rial,
+        franchise_percent=float(contract.franchise_percent),
+        excluded_drug_codes=_contract_codes(contract),
+        created_at=contract.created_at,
+        updated_at=contract.updated_at,
+    )
+
+
+def _normalize_contract_payload(
+    payload: SupplementaryContractIn,
+) -> tuple[str, str, int, Decimal, list[str]]:
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="نام قرارداد را وارد کنید.")
+    if len(name) > 200:
+        raise HTTPException(status_code=422, detail="نام قرارداد بیش از حد بلند است.")
+
+    insurer = (payload.insurer or "").strip()
+    if not insurer:
+        raise HTTPException(status_code=422,
+                            detail="نام بیمه‌گر / TPA را وارد کنید.")
+    if len(insurer) > 100:
+        raise HTTPException(status_code=422,
+                            detail="نام بیمه‌گر / TPA بیش از حد بلند است.")
+
+    if payload.coverage_cap_rial < 0:
+        raise HTTPException(status_code=422, detail="سقف تعهد نباید منفی باشد.")
+    if payload.coverage_cap_rial > 10 ** 15:
+        raise HTTPException(status_code=422, detail="سقف تعهد بیش از حد بزرگ است.")
+
+    franchise = Decimal(payload.franchise_percent)
+    if franchise < 0 or franchise > 100:
+        raise HTTPException(status_code=422,
+                            detail="فرانشیز باید بین ۰ تا ۱۰۰ درصد باشد.")
+    franchise = franchise.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    codes: list[str] = []
+    seen: set[str] = set()
+    for raw in payload.excluded_drug_codes:
+        code = _norm(raw)
+        if not code:
+            continue
+        if len(code) > 64:
+            raise HTTPException(status_code=422,
+                                detail="کد داروی مستثنا بیش از حد بلند است.")
+        if code not in seen:
+            seen.add(code)
+            codes.append(code)
+
+    return name, insurer, payload.coverage_cap_rial, franchise, codes
+
+
+def _supplementary_item_out(line) -> SupplementaryItemOut:
+    return SupplementaryItemOut(
+        drug_code=line.drug_code,
+        excluded=line.excluded,
+        base_patient_share_rial=line.base_patient_share_rial,
+        supplementary_share_rial=line.supplementary_share_rial,
+        final_patient_share_rial=line.final_patient_share_rial,
+        warnings=list(line.warnings),
+    )
+
+
+def _prescription_evaluation(session: Session,
+                             prescription: Prescription) -> PrescriptionEvaluationOut:
+    rules = _load_rules(session)
+    items = list(session.scalars(
+        select(PrescriptionItem)
+        .where(PrescriptionItem.prescription_id == prescription.id)
+        .order_by(PrescriptionItem.id)
+    ).all())
+
+    drugs: dict[str, Drug] = {}
+    codes = {item.drug_code for item in items}
+    if codes:
+        rows = session.scalars(select(Drug).where(Drug.code.in_(codes))).all()
+        drugs = {d.code: d for d in rows}
+
+    today = date.today().isoformat()
+    prepared = []
+    for item in items:
+        drug = drugs.get(item.drug_code)
+        results = evaluate_item(drug, item, rules, today)
+        status = aggregate_status(results)
+        prepared.append((item, drug, results, status,
+                         _base_insurance_out(item, drug)))
+
+    base_items = [
+        (item.drug_code,
+         base.patient_share_rial if base.calculable else None)
+        for item, _drug, _results, _status, base in prepared
+    ]
+
+    contract: SupplementaryContract | None = None
+    if prescription.supplementary_contract_id is not None:
+        contract = session.get(SupplementaryContract,
+                               prescription.supplementary_contract_id)
+
+    if contract is not None:
+        supp_result = calculate_supplementary(
+            base_items,
+            contract.coverage_cap_rial,
+            contract.franchise_percent,
+            _contract_codes(contract),
+            contract_id=contract.id,
+            contract_name=contract.name,
+        )
+    else:
+        supp_result = calculate_without_contract(base_items)
+
+    item_outs: list[ItemEvaluationOut] = []
+    for (item, drug, results, status, base), line in zip(prepared,
+                                                          supp_result.lines):
+        item_outs.append(ItemEvaluationOut(
+            id=item.id,
+            drug_code=item.drug_code,
+            drug_name=drug.name if drug is not None else None,
+            quantity=float(item.quantity) if item.quantity is not None else None,
+            is_electronic=item.is_electronic,
+            status=status,
+            status_label=STATUS_LABELS[status],
+            checks=[_check_out(r) for r in results],
+            base_insurance=base,
+            supplementary=_supplementary_item_out(line),
+        ))
+
+    summary = SupplementarySummaryOut(
+        contract_id=supp_result.contract_id,
+        contract_name=supp_result.contract_name,
+        coverage_cap_rial=supp_result.coverage_cap_rial,
+        franchise_percent=(float(supp_result.franchise_percent)
+                           if supp_result.franchise_percent is not None else None),
+        total_base_patient_share_rial=supp_result.total_base_patient_share_rial,
+        total_supplementary_rial=supp_result.total_supplementary_rial,
+        total_final_patient_share_rial=supp_result.total_final_patient_share_rial,
+        remaining_cap_rial=supp_result.remaining_cap_rial,
+        warnings=list(supp_result.warnings),
+    )
+
+    return PrescriptionEvaluationOut(
+        prescription_id=prescription.id,
+        tracking_code=prescription.tracking_code,
+        status=prescription.status,
+        status_label=PRESCRIPTION_STATUS_LABELS.get(prescription.status,
+                                                    prescription.status),
+        items=item_outs,
+        supplementary_summary=summary,
     )
 
 
@@ -378,7 +587,17 @@ def root():
         "فرم ثبت نسخه": "/prescriptions/new",
         "صفحهٔ نسخه": "/prescriptions/{id}",
         "قوانین": "/api/v1/rules",
+        "قراردادهای بیمهٔ تکمیلی": "/contracts",
     }
+
+
+@app.get(
+    "/contracts",
+    response_class=HTMLResponse,
+    summary="پنل مدیریت قراردادهای بیمهٔ تکمیلی (صفحهٔ وب فارسی)",
+)
+def contracts_page():
+    return HTMLResponse(CONTRACTS_PAGE.read_text(encoding="utf-8"))
 
 
 @app.get(
@@ -488,47 +707,114 @@ def add_prescription_item(
     session.commit()
     session.refresh(item)
 
-    rules = _load_rules(session)
-    drug = session.get(Drug, drug_code)
-    today = date.today().isoformat()
-    return _item_evaluation(item, drug, rules, today)
+    evaluation = _prescription_evaluation(session, prescription)
+    return next(entry for entry in evaluation.items if entry.id == item.id)
 
 
 @app.get(
     "/api/v1/prescriptions/{prescription_id}/evaluation",
     response_model=PrescriptionEvaluationOut,
-    summary="نتیجهٔ بررسی قوانین اقلام نسخه",
+    summary="نتیجهٔ بررسی قوانین اقلام نسخه و محاسبهٔ سهم تکمیلی",
 )
 def evaluate_prescription(prescription_id: int, session: DbSession):
     prescription = session.get(Prescription, prescription_id)
     if prescription is None:
         raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
+    return _prescription_evaluation(session, prescription)
 
-    rules = _load_rules(session)
-    items = list(session.scalars(
-        select(PrescriptionItem)
-        .where(PrescriptionItem.prescription_id == prescription_id)
-        .order_by(PrescriptionItem.id)
-    ).all())
 
-    drugs: dict[str, Drug] = {}
-    codes = {item.drug_code for item in items}
-    if codes:
-        rows = session.scalars(select(Drug).where(Drug.code.in_(codes))).all()
-        drugs = {d.code: d for d in rows}
+@app.put(
+    "/api/v1/prescriptions/{prescription_id}/supplementary-contract",
+    response_model=PrescriptionEvaluationOut,
+    summary="انتخاب یا حذف قرارداد بیمهٔ تکمیلی نسخه",
+)
+def assign_supplementary_contract(
+    prescription_id: int,
+    payload: SupplementaryAssignment,
+    session: DbSession,
+):
+    prescription = session.get(Prescription, prescription_id)
+    if prescription is None:
+        raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
 
-    today = date.today().isoformat()
-    return PrescriptionEvaluationOut(
-        prescription_id=prescription.id,
-        tracking_code=prescription.tracking_code,
-        status=prescription.status,
-        status_label=PRESCRIPTION_STATUS_LABELS.get(prescription.status,
-                                                    prescription.status),
-        items=[
-            _item_evaluation(item, drugs.get(item.drug_code), rules, today)
-            for item in items
-        ],
+    if payload.contract_id is not None:
+        contract = session.get(SupplementaryContract, payload.contract_id)
+        if contract is None:
+            raise HTTPException(
+                status_code=404,
+                detail="قرارداد بیمهٔ تکمیلی با این شناسه پیدا نشد",
+            )
+    prescription.supplementary_contract_id = payload.contract_id
+    session.commit()
+    return _prescription_evaluation(session, prescription)
+
+
+@app.get(
+    "/api/v1/supplementary-contracts",
+    response_model=list[SupplementaryContractOut],
+    summary="فهرست قراردادهای بیمهٔ تکمیلی",
+)
+def list_supplementary_contracts(session: DbSession):
+    rows = session.scalars(
+        select(SupplementaryContract).order_by(SupplementaryContract.id)
+    ).all()
+    return [_contract_out(contract) for contract in rows]
+
+
+@app.post(
+    "/api/v1/supplementary-contracts",
+    response_model=SupplementaryContractOut,
+    status_code=201,
+    summary="ثبت قرارداد بیمهٔ تکمیلی",
+)
+def create_supplementary_contract(
+    payload: SupplementaryContractIn,
+    session: DbSession,
+):
+    name, insurer, cap, franchise, codes = _normalize_contract_payload(payload)
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    contract = SupplementaryContract(
+        name=name,
+        insurer=insurer,
+        coverage_cap_rial=cap,
+        franchise_percent=franchise,
+        excluded_drug_codes=json.dumps(codes, ensure_ascii=False),
+        created_at=now,
+        updated_at=now,
     )
+    session.add(contract)
+    session.commit()
+    session.refresh(contract)
+    return _contract_out(contract)
+
+
+@app.put(
+    "/api/v1/supplementary-contracts/{contract_id}",
+    response_model=SupplementaryContractOut,
+    summary="ویرایش قرارداد بیمهٔ تکمیلی",
+)
+def update_supplementary_contract(
+    contract_id: int,
+    payload: SupplementaryContractIn,
+    session: DbSession,
+):
+    contract = session.get(SupplementaryContract, contract_id)
+    if contract is None:
+        raise HTTPException(
+            status_code=404,
+            detail="قرارداد بیمهٔ تکمیلی با این شناسه پیدا نشد",
+        )
+
+    name, insurer, cap, franchise, codes = _normalize_contract_payload(payload)
+    contract.name = name
+    contract.insurer = insurer
+    contract.coverage_cap_rial = cap
+    contract.franchise_percent = franchise
+    contract.excluded_drug_codes = json.dumps(codes, ensure_ascii=False)
+    contract.updated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    session.commit()
+    session.refresh(contract)
+    return _contract_out(contract)
 
 
 @app.get(

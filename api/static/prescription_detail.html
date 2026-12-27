@@ -130,6 +130,20 @@
   .finance-cell .value { display: block; font-weight: 700; font-size: 14px; }
   .finance-warnings { margin: 8px 0 0; padding: 0 18px 0 0; color: var(--warn-fg); font-size: 13px; }
   .finance .muted { margin: 0; }
+  .contract-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  .contract-row .field { flex: 1 1 280px; }
+  .summary-box { margin-top: 14px; }
+  .summary-total {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+    border: 1px solid var(--border);
+  }
+  .summary-total .label { display: block; font-size: 13px; }
+  .summary-total .value { display: block; font-size: 21px; font-weight: 800; }
+  .summary-meta { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
   @media (max-width: 720px) {
     .finance-grid { grid-template-columns: repeat(2, 1fr); }
   }
@@ -154,6 +168,22 @@
       <span>کد رهگیری: <strong id="tracking-code">—</strong></span>
       <a href="/prescriptions/new">ثبت نسخهٔ جدید</a>
     </div>
+  </section>
+
+  <section class="card">
+    <h2>بیمهٔ تکمیلی و سهم نهایی بیمار</h2>
+    <div class="contract-row">
+      <div class="field">
+        <label for="contract-select">قرارداد بیمهٔ تکمیلی</label>
+        <select id="contract-select">
+          <option value="">بدون بیمهٔ تکمیلی</option>
+        </select>
+      </div>
+      <button type="button" id="apply-contract">اعمال قرارداد</button>
+      <a href="/contracts">مدیریت قراردادها</a>
+    </div>
+    <div id="contract-result" class="result" role="status" aria-live="polite" hidden></div>
+    <div id="summary-box" class="summary-box"></div>
   </section>
 
   <section class="card">
@@ -217,6 +247,11 @@
   var electronicSelect = document.getElementById("is_electronic");
   var submitBtn = document.getElementById("item-submit");
   var itemResult = document.getElementById("item-result");
+  var contractSelect = document.getElementById("contract-select");
+  var applyContractBtn = document.getElementById("apply-contract");
+  var contractResult = document.getElementById("contract-result");
+  var summaryBox = document.getElementById("summary-box");
+  var currentContractId = null;
 
   function normalizeDigits(value) {
     var out = "";
@@ -251,38 +286,114 @@
     }
   }
 
-  function renderFinance(bi) {
-    var box = make("div", "finance");
-    box.appendChild(make("h4", null, "محاسبهٔ سهم بیمهٔ پایه (ریال)"));
-    if (!bi) return box;
+  function formatPercent(value) {
+    if (value === null || value === undefined) return "—";
+    var number = Number(value);
+    return (isFinite(number) ? number.toLocaleString("fa-IR") : String(value)) + "٪";
+  }
 
-    if (bi.calculable) {
+  function appendWarnings(box, warnings) {
+    if (!warnings || !warnings.length) return;
+    var ul = make("ul", "finance-warnings");
+    warnings.forEach(function (warning) {
+      ul.appendChild(make("li", null, warning));
+    });
+    box.appendChild(ul);
+  }
+
+  function renderFinance(bi, supp) {
+    var box = make("div", "finance");
+    box.appendChild(make("h4", null, "محاسبهٔ سهم بیمهٔ پایه و تکمیلی (ریال)"));
+
+    var grid = make("div", "finance-grid");
+    function addCell(label, value) {
+      var cell = make("div", "finance-cell");
+      cell.appendChild(make("span", "label", label));
+      cell.appendChild(make("span", "value", formatRial(value)));
+      grid.appendChild(cell);
+    }
+
+    if (bi && bi.calculable) {
+      addCell("مبلغ کل", bi.total_rial);
+      addCell("سهم سازمان", bi.org_share_rial);
+      addCell("یارانه", bi.subsidy_rial);
+      addCell("سهم بیمار", bi.patient_share_rial);
+    }
+    if (supp) {
+      addCell("سهم بیمهٔ تکمیلی", supp.supplementary_share_rial);
+      addCell("سهم نهایی بیمار", supp.final_patient_share_rial);
+    }
+
+    if (bi && bi.calculable) {
+      box.appendChild(grid);
+    } else {
+      box.appendChild(make("p", "muted",
+        "محاسبهٔ سهم بیمهٔ پایه با داده‌های موجود ممکن نیست."));
+      if (supp && (supp.supplementary_share_rial !== null
+          && supp.supplementary_share_rial !== undefined)) {
+        box.appendChild(grid);
+      }
+    }
+
+    if (supp && supp.excluded) {
+      box.appendChild(make("p", "muted",
+        "این دارو در استثناهای قرارداد بیمهٔ تکمیلی است."));
+    }
+
+    var warnings = [];
+    if (bi && bi.warnings) warnings = warnings.concat(bi.warnings);
+    if (supp && supp.warnings) warnings = warnings.concat(supp.warnings);
+    appendWarnings(box, warnings);
+    return box;
+  }
+
+  function renderSummary(data) {
+    summaryBox.innerHTML = "";
+    var summary = data.supplementary_summary;
+    if (!summary) return;
+
+    currentContractId = summary.contract_id;
+    syncContractSelect();
+
+    if (summary.contract_id !== null && summary.contract_id !== undefined) {
+      summaryBox.appendChild(make("p", "summary-meta",
+        "قرارداد: " + summary.contract_name +
+        " — سقف تعهد: " + formatRial(summary.coverage_cap_rial) +
+        " — فرانشیز: " + formatPercent(summary.franchise_percent)));
+      if (summary.remaining_cap_rial !== null
+          && summary.remaining_cap_rial !== undefined) {
+        summaryBox.appendChild(make("p", "summary-meta",
+          "سقف باقی‌ماندهٔ قرارداد: " + formatRial(summary.remaining_cap_rial)));
+      }
+    } else {
+      summaryBox.appendChild(make("p", "summary-meta",
+        "قرارداد بیمهٔ تکمیلی انتخاب نشده است؛ سهم نهایی بیمار برابر سهم بیمهٔ پایه است."));
+    }
+
+    if (summary.total_final_patient_share_rial !== null
+        && summary.total_final_patient_share_rial !== undefined) {
+      var totalBox = make("div", "summary-total");
+      totalBox.appendChild(make("span", "label", "سهم نهایی بیمار"));
+      totalBox.appendChild(make("span", "value",
+        formatRial(summary.total_final_patient_share_rial)));
+      summaryBox.appendChild(totalBox);
+
       var grid = make("div", "finance-grid");
       [
-        ["مبلغ کل", bi.total_rial],
-        ["سهم سازمان", bi.org_share_rial],
-        ["یارانه", bi.subsidy_rial],
-        ["سهم بیمار", bi.patient_share_rial]
+        ["جمع سهم بیمار بیمهٔ پایه", summary.total_base_patient_share_rial],
+        ["جمع سهم بیمهٔ تکمیلی", summary.total_supplementary_rial]
       ].forEach(function (pair) {
         var cell = make("div", "finance-cell");
         cell.appendChild(make("span", "label", pair[0]));
         cell.appendChild(make("span", "value", formatRial(pair[1])));
         grid.appendChild(cell);
       });
-      box.appendChild(grid);
+      summaryBox.appendChild(grid);
     } else {
-      box.appendChild(make("p", "muted",
-        "محاسبهٔ سهم بیمهٔ پایه با داده‌های موجود ممکن نیست."));
+      summaryBox.appendChild(make("p", "muted", "سهم نهایی بیمار قابل محاسبه نیست."));
     }
 
-    if (bi.warnings && bi.warnings.length) {
-      var ul = make("ul", "finance-warnings");
-      bi.warnings.forEach(function (warning) {
-        ul.appendChild(make("li", null, warning));
-      });
-      box.appendChild(ul);
-    }
-    return box;
+    appendWarnings(summaryBox, summary.warnings);
   }
 
   function showItemResult(kind, text) {
@@ -298,6 +409,8 @@
     presStatus.textContent = data.status_label || data.status;
     presStatus.className = "badge unknown";
     document.getElementById("tracking-code").textContent = data.tracking_code || "—";
+
+    renderSummary(data);
 
     itemsBox.innerHTML = "";
     if (!data.items || data.items.length === 0) {
@@ -327,7 +440,7 @@
           ? "نامشخص" : (item.is_electronic ? "الکترونیک" : "غیرالکترونیک"))));
       card.appendChild(meta);
 
-      card.appendChild(renderFinance(item.base_insurance));
+      card.appendChild(renderFinance(item.base_insurance, item.supplementary));
 
       (item.checks || []).forEach(function (check) {
         var row = make("div", "check-row");
@@ -365,6 +478,80 @@
         itemsBox.appendChild(box);
       });
   }
+
+  function loadContracts() {
+    fetch("/api/v1/supplementary-contracts")
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) return;
+          var contracts = Array.isArray(data) ? data : [];
+          contractSelect.innerHTML = "";
+          var noneOption = make("option", null, "بدون بیمهٔ تکمیلی");
+          noneOption.value = "";
+          contractSelect.appendChild(noneOption);
+          contracts.forEach(function (contract) {
+            var option = make("option", null,
+              contract.name + " — " + contract.insurer);
+            option.value = String(contract.id);
+            contractSelect.appendChild(option);
+          });
+          syncContractSelect();
+        });
+      })
+      .catch(function () { /* فهرست قراردادها بعداً هم بارگذاری می‌شود */ });
+  }
+
+  function syncContractSelect() {
+    if (currentContractId === null || currentContractId === undefined) {
+      contractSelect.value = "";
+      return;
+    }
+    var target = String(currentContractId);
+    var found = false;
+    for (var i = 0; i < contractSelect.options.length; i++) {
+      if (contractSelect.options[i].value === target) {
+        found = true;
+        break;
+      }
+    }
+    contractSelect.value = found ? target : "";
+  }
+
+  function showContractResult(kind, text) {
+    contractResult.hidden = false;
+    contractResult.className = "result " + kind;
+    contractResult.textContent = text;
+  }
+
+  applyContractBtn.addEventListener("click", function () {
+    contractResult.hidden = true;
+    var selected = contractSelect.value;
+    var contractId = selected === "" ? null : parseInt(selected, 10);
+    applyContractBtn.disabled = true;
+
+    fetch("/api/v1/prescriptions/" + prescriptionId + "/supplementary-contract", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contract_id: contractId })
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (res.ok) {
+            render(data);
+            showContractResult("ok", contractId === null
+              ? "بیمهٔ تکمیلی از این نسخه حذف شد."
+              : "قرارداد بیمهٔ تکمیلی اعمال شد.");
+          } else {
+            showContractResult("error", typeof data.detail === "string"
+              ? data.detail : "اعمال قرارداد ناموفق بود.");
+          }
+        });
+      })
+      .catch(function () {
+        showContractResult("error", "ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+      })
+      .then(function () { applyContractBtn.disabled = false; });
+  });
 
   form.addEventListener("submit", function (event) {
     event.preventDefault();
@@ -409,6 +596,7 @@
       .then(function () { submitBtn.disabled = false; });
   });
 
+  loadContracts();
   loadEvaluation();
 })();
 </script>
