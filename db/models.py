@@ -1,7 +1,19 @@
 """مدل‌های SQLAlchemy فارماکوپه — مطابق schema.sql (SQLite) و مهاجرت Alembic."""
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, Float, ForeignKey, Integer, String
+from decimal import Decimal
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Float,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -129,4 +141,39 @@ class Prescription(Base):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, server_default="pending_retrieval"
     )
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class PrescriptionItem(Base):
+    """یک قلم دارویی نسخه برای بررسی با فارماکوپه و قوانین."""
+
+    __tablename__ = "prescription_item"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    prescription_id: Mapped[int] = mapped_column(
+        ForeignKey("prescription.id", ondelete="CASCADE", name="fk_item_prescription"),
+        nullable=False,
+        index=True,
+    )
+    drug_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 3))
+    is_electronic: Mapped[bool | None] = mapped_column(Boolean)
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class Rule(Base):
+    """قانون نسخه‌بندی‌شده (نسخه‌دار) برای بررسی اقلام نسخه."""
+
+    __tablename__ = "rule"
+    __table_args__ = (UniqueConstraint("code", "version", name="uq_rule_code_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    check_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    valid_from: Mapped[str] = mapped_column(String(10), nullable=False)
+    valid_until: Mapped[str | None] = mapped_column(String(10))
+    condition: Mapped[str] = mapped_column(Text, nullable=False)
+    message: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[str] = mapped_column(String, nullable=False)

@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نسخه — فارماکوپهٔ تأمین اجتماعی</title>
+<style>
+  :root {
+    --bg: #f5f7f9;
+    --card: #ffffff;
+    --text: #1f2933;
+    --muted: #5f6b76;
+    --border: #d5dce3;
+    --primary: #0f6b5c;
+    --primary-hover: #0c574b;
+    --ok-bg: #e6f4ea;
+    --ok-fg: #1e5c2f;
+    --bad-bg: #fdecea;
+    --bad-fg: #8c1d18;
+    --warn-bg: #fff4e0;
+    --warn-fg: #8a5200;
+    --unknown-bg: #eef1f4;
+    --unknown-fg: #4a5560;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+    padding: 24px 16px 48px;
+    line-height: 1.8;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 22px 22px 20px;
+    box-shadow: 0 4px 18px rgba(31, 41, 51, 0.06);
+    margin-bottom: 20px;
+  }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+  h1 { font-size: 21px; margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 14px; }
+  h3 { font-size: 16px; margin: 0; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 16px; color: var(--muted); font-size: 14px; margin-top: 6px; }
+  a { color: var(--primary); font-weight: 600; }
+  .badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .badge.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .badge.bad { background: var(--bad-bg); color: var(--bad-fg); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .badge.unknown { background: var(--unknown-bg); color: var(--unknown-fg); }
+  form.item-form { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 12px; align-items: end; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  label { font-size: 14px; font-weight: 600; }
+  input, select {
+    font: inherit;
+    font-size: 15px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+    width: 100%;
+  }
+  input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+  button {
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    padding: 10px 16px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: var(--primary-hover); }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  @media (max-width: 720px) {
+    form.item-form { grid-template-columns: 1fr; }
+  }
+  .result {
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+  .result.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .result.error { background: var(--bad-bg); color: var(--bad-fg); }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .empty { color: var(--muted); font-size: 15px; padding: 12px 0; }
+  .item-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 14px;
+    background: #fcfdfe;
+  }
+  .item-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .item-title { min-width: 0; }
+  .item-code { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .item-meta { color: var(--muted); font-size: 13px; margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 14px; }
+  .check-row {
+    border-top: 1px solid var(--border);
+    padding: 10px 0 2px;
+  }
+  .check-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .check-title { font-weight: 600; font-size: 14px; }
+  .check-message { margin: 4px 0 2px; font-size: 14px; }
+  .rule-info { color: var(--muted); font-size: 12px; margin: 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section class="card">
+    <div class="head">
+      <h1 id="title">نسخه</h1>
+      <span id="pres-status" class="badge unknown">در حال بارگذاری…</span>
+    </div>
+    <div class="meta">
+      <span>کد رهگیری: <strong id="tracking-code">—</strong></span>
+      <a href="/prescriptions/new">ثبت نسخهٔ جدید</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>افزودن قلم دارویی برای بررسی</h2>
+    <form id="item-form" class="item-form" novalidate>
+      <div class="field">
+        <label for="drug_code">کد دارو در فارماکوپه</label>
+        <input id="drug_code" type="text" autocomplete="off" required placeholder="مثلاً 01279">
+      </div>
+      <div class="field">
+        <label for="quantity">تعداد / مقدار (اختیاری)</label>
+        <input id="quantity" type="text" inputmode="decimal" autocomplete="off" placeholder="مثلاً 10">
+      </div>
+      <div class="field">
+        <label for="is_electronic">نوع تجویز</label>
+        <select id="is_electronic">
+          <option value="">نامشخص</option>
+          <option value="true">الکترونیک</option>
+          <option value="false">غیرالکترونیک (کاغذی)</option>
+        </select>
+      </div>
+      <button type="submit" id="item-submit">افزودن و بررسی</button>
+    </form>
+    <div id="item-result" class="result" role="status" aria-live="polite" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>اقلام نسخه و نتیجهٔ بررسی قوانین</h2>
+    <div class="legend">
+      <span class="badge ok">تأییدشده</span>
+      <span class="badge bad">ردشده</span>
+      <span class="badge warn">نیازمند بررسی انسانی</span>
+      <span class="badge unknown">اطلاعات ناکافی</span>
+      <span class="badge unknown">غیرقابل بررسی</span>
+    </div>
+    <div id="items"><p class="empty">در حال بارگذاری…</p></div>
+  </section>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var FAR = "\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9";
+  var ARB = "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669";
+  var STATUS_CLASS = {
+    confirmed: "ok",
+    rejected: "bad",
+    human_review: "warn",
+    insufficient_info: "unknown",
+    not_evaluable: "unknown"
+  };
+
+  var prescriptionId = parseInt(
+    location.pathname.split("/").filter(Boolean).pop() || "0", 10
+  );
+  var itemsBox = document.getElementById("items");
+  var form = document.getElementById("item-form");
+  var drugInput = document.getElementById("drug_code");
+  var quantityInput = document.getElementById("quantity");
+  var electronicSelect = document.getElementById("is_electronic");
+  var submitBtn = document.getElementById("item-submit");
+  var itemResult = document.getElementById("item-result");
+
+  function normalizeDigits(value) {
+    var out = "";
+    for (var i = 0; i < value.length; i++) {
+      var ch = value.charAt(i);
+      var fi = FAR.indexOf(ch);
+      var ai = ARB.indexOf(ch);
+      if (fi >= 0) out += String(fi);
+      else if (ai >= 0) out += String(ai);
+      else out += ch;
+    }
+    return out;
+  }
+
+  function make(tag, className, text) {
+    var el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = text;
+    return el;
+  }
+
+  function badge(status, label) {
+    return make("span", "badge " + (STATUS_CLASS[status] || "unknown"), label || status);
+  }
+
+  function showItemResult(kind, text) {
+    itemResult.hidden = false;
+    itemResult.className = "result " + kind;
+    itemResult.textContent = text;
+  }
+
+  function render(data) {
+    document.getElementById("title").textContent =
+      "نسخهٔ شمارهٔ " + data.prescription_id;
+    var presStatus = document.getElementById("pres-status");
+    presStatus.textContent = data.status_label || data.status;
+    presStatus.className = "badge unknown";
+    document.getElementById("tracking-code").textContent = data.tracking_code || "—";
+
+    itemsBox.innerHTML = "";
+    if (!data.items || data.items.length === 0) {
+      itemsBox.appendChild(make("p", "empty",
+        "هنوز قلمی برای این نسخه ثبت نشده است. کد دارو را در فرم بالا وارد کنید."));
+      return;
+    }
+
+    data.items.forEach(function (item) {
+      var card = make("article", "item-card");
+
+      var head = make("div", "item-head");
+      var titleBox = make("div", "item-title");
+      titleBox.appendChild(make("h3", null,
+        item.drug_name || ("دارو با کد " + item.drug_code)));
+      titleBox.appendChild(make("span", "item-code", "کد دارو: " + item.drug_code));
+      head.appendChild(titleBox);
+      head.appendChild(badge(item.status, item.status_label));
+      card.appendChild(head);
+
+      var meta = make("div", "item-meta");
+      meta.appendChild(make("span", null,
+        "تعداد: " + (item.quantity === null || item.quantity === undefined
+          ? "نامشخص" : String(item.quantity))));
+      meta.appendChild(make("span", null,
+        "نوع تجویز: " + (item.is_electronic === null || item.is_electronic === undefined
+          ? "نامشخص" : (item.is_electronic ? "الکترونیک" : "غیرالکترونیک"))));
+      card.appendChild(meta);
+
+      (item.checks || []).forEach(function (check) {
+        var row = make("div", "check-row");
+        var rowHead = make("div", "check-head");
+        rowHead.appendChild(make("span", "check-title", check.title));
+        rowHead.appendChild(badge(check.status, check.status_label));
+        row.appendChild(rowHead);
+        row.appendChild(make("p", "check-message", check.message));
+        if (check.rule_code) {
+          row.appendChild(make("p", "rule-info",
+            "قانون " + check.rule_code + " (نسخهٔ " + check.rule_version + ")" +
+            (check.source ? " — منبع: " + check.source : "")));
+        }
+        card.appendChild(row);
+      });
+
+      itemsBox.appendChild(card);
+    });
+  }
+
+  function loadEvaluation() {
+    fetch("/api/v1/prescriptions/" + prescriptionId + "/evaluation")
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            throw new Error(typeof data.detail === "string"
+              ? data.detail : "بارگذاری اطلاعات نسخه ناموفق بود.");
+          }
+          render(data);
+        });
+      })
+      .catch(function (err) {
+        itemsBox.innerHTML = "";
+        var box = make("div", "result error", err.message || "ارتباط با سرور برقرار نشد.");
+        itemsBox.appendChild(box);
+      });
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    itemResult.hidden = true;
+
+    var code = normalizeDigits(drugInput.value).trim();
+    if (!code) {
+      showItemResult("error", "کد دارو را وارد کنید.");
+      drugInput.focus();
+      return;
+    }
+
+    var payload = { drug_code: code, is_electronic: null };
+    var qtyText = normalizeDigits(quantityInput.value).trim().replace(/,/g, "");
+    if (qtyText) payload.quantity = qtyText;
+
+    var elec = electronicSelect.value;
+    if (elec === "true") payload.is_electronic = true;
+    else if (elec === "false") payload.is_electronic = false;
+
+    submitBtn.disabled = true;
+    fetch("/api/v1/prescriptions/" + prescriptionId + "/items", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (res.ok) {
+            showItemResult("ok", "قلم دارویی افزوده و با قوانین بررسی شد.");
+            form.reset();
+            loadEvaluation();
+          } else {
+            showItemResult("error", typeof data.detail === "string"
+              ? data.detail : "خطا در ثبت قلم دارویی.");
+          }
+        });
+      })
+      .catch(function () {
+        showItemResult("error", "ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+      })
+      .then(function () { submitBtn.disabled = false; });
+  });
+
+  loadEvaluation();
+})();
+</script>
+</body>
+</html>

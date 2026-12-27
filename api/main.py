@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import json
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
 
@@ -18,12 +20,30 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
-from db.models import CrawlRun, Drug, DrugSpecialty, Prescription, Specialty
+from db.models import (
+    CrawlRun,
+    Drug,
+    DrugSpecialty,
+    Prescription,
+    PrescriptionItem,
+    Rule,
+    Specialty,
+)
 from db.session import get_session
+from rules.engine import (
+    CHECK_TITLES,
+    STATUS_LABELS,
+    aggregate_status,
+    active_rules,
+    evaluate_item,
+)
+from rules.seed import ensure_default_rules
 
 from .validation import normalize_digits, validate_national_code
 
 PRESCRIPTION_FORM = Path(__file__).resolve().parent / "static" / "prescription_new.html"
+PRESCRIPTION_DETAIL = (Path(__file__).resolve().parent / "static"
+                       / "prescription_detail.html")
 
 PRESCRIPTION_STATUS_LABELS = {
     "pending_retrieval": "در انتظار دریافت",
@@ -131,6 +151,59 @@ class PrescriptionOut(BaseModel):
     message: str = Field(description="نتیجهٔ اعتبارسنجی برای نمایش به کاربر")
 
 
+class RuleOut(BaseModel):
+    code: str = Field(description="شناسه قانون")
+    version: int = Field(description="نسخه قانون")
+    check_type: str = Field(description="نوع بررسی")
+    title: str = Field(description="عنوان فارسی بررسی")
+    source: str = Field(description="منبع قانون")
+    valid_from: str = Field(description="تاریخ شروع اعتبار (YYYY-MM-DD)")
+    valid_until: str | None = Field(description="تاریخ پایان اعتبار؛ خالی یعنی تا اطلاع ثانوی")
+    condition: dict = Field(description="شرط اجرای قانون")
+    message: str = Field(description="پیام قابل فهم برای مسئول داروخانه")
+    active: bool = Field(description="آیا این نسخه در تاریخ امروز قانون فعال است؟")
+
+
+class PrescriptionItemCreate(BaseModel):
+    drug_code: str = Field(description="کد دارو در فارماکوپه")
+    quantity: Decimal | None = Field(default=None,
+                                     description="تعداد/مقدار تجویزشده (اختیاری)")
+    is_electronic: bool | None = Field(
+        default=None,
+        description="آیا قلم با تجویز الکترونیک است؟ خالی یعنی نامشخص",
+    )
+
+
+class CheckResultOut(BaseModel):
+    check_type: str = Field(description="نوع بررسی")
+    title: str = Field(description="عنوان فارسی بررسی")
+    status: str = Field(description="confirmed | rejected | human_review | insufficient_info | not_evaluable")
+    status_label: str = Field(description="وضعیت فارسی بررسی")
+    message: str = Field(description="پیام قابل فهم برای مسئول داروخانه")
+    rule_code: str | None = Field(description="شناسه قانون اعمال‌شده")
+    rule_version: int | None = Field(description="نسخه قانون اعمال‌شده")
+    source: str | None = Field(description="منبع قانون")
+
+
+class ItemEvaluationOut(BaseModel):
+    id: int = Field(description="شناسه قلم نسخه")
+    drug_code: str = Field(description="کد دارو")
+    drug_name: str | None = Field(description="نام دارو در فارماکوپه")
+    quantity: float | None = Field(description="تعداد/مقدار تجویزشده")
+    is_electronic: bool | None = Field(description="تجویز الکترونیک (خالی = نامشخص)")
+    status: str = Field(description="وضعیت کلی قلم")
+    status_label: str = Field(description="وضعیت فارسی کلی قلم")
+    checks: list[CheckResultOut] = Field(description="نتیجهٔ هر بررسی")
+
+
+class PrescriptionEvaluationOut(BaseModel):
+    prescription_id: int = Field(description="شناسه نسخه")
+    tracking_code: str = Field(description="کد رهگیری نسخه")
+    status: str = Field(description="کد وضعیت نسخه")
+    status_label: str = Field(description="وضعیت فارسی نسخه")
+    items: list[ItemEvaluationOut] = Field(description="اقلام نسخه و نتیجهٔ بررسی")
+
+
 # --------------------------------------------------------------------------- #
 # تبدیل مدل‌ها
 # --------------------------------------------------------------------------- #
@@ -156,6 +229,63 @@ def _drug_out(d: Drug) -> DrugOut:
     )
 
 
+def _load_rules(session: Session) -> list[Rule]:
+    ensure_default_rules(session)
+    return list(session.scalars(
+        select(Rule).order_by(Rule.code, Rule.version)
+    ).all())
+
+
+def _rule_out(rule: Rule, active_keys: set[tuple[str, int]]) -> RuleOut:
+    try:
+        condition = json.loads(rule.condition)
+    except (TypeError, ValueError):
+        condition = {"raw": rule.condition}
+    if not isinstance(condition, dict):
+        condition = {"raw": condition}
+    return RuleOut(
+        code=rule.code,
+        version=rule.version,
+        check_type=rule.check_type,
+        title=CHECK_TITLES.get(rule.check_type, rule.check_type),
+        source=rule.source,
+        valid_from=rule.valid_from,
+        valid_until=rule.valid_until,
+        condition=condition,
+        message=rule.message,
+        active=(rule.code, rule.version) in active_keys,
+    )
+
+
+def _check_out(result) -> CheckResultOut:
+    return CheckResultOut(
+        check_type=result.check_type,
+        title=result.title,
+        status=result.status,
+        status_label=result.status_label,
+        message=result.message,
+        rule_code=result.rule_code,
+        rule_version=result.rule_version,
+        source=result.source,
+    )
+
+
+def _item_evaluation(item: PrescriptionItem, drug: Drug | None,
+                     rules: list[Rule], today: str) -> ItemEvaluationOut:
+    results = evaluate_item(drug, item, rules, today)
+    status = aggregate_status(results)
+    return ItemEvaluationOut(
+        id=item.id,
+        drug_code=item.drug_code,
+        drug_name=drug.name if drug is not None else None,
+        quantity=float(item.quantity) if item.quantity is not None else None,
+        is_electronic=item.is_electronic,
+        status=status,
+        status_label=STATUS_LABELS[status],
+        checks=[_check_out(r) for r in results],
+    )
+
+
 # --------------------------------------------------------------------------- #
 # مسیرها
 # --------------------------------------------------------------------------- #
@@ -167,6 +297,8 @@ def root():
         "جست‌وجوی دارو": "/api/v1/drugs?q=verapamil",
         "آخرین اجرا": "/api/v1/runs/latest",
         "فرم ثبت نسخه": "/prescriptions/new",
+        "صفحهٔ نسخه": "/prescriptions/{id}",
+        "قوانین": "/api/v1/rules",
     }
 
 
@@ -177,6 +309,18 @@ def root():
 )
 def prescription_form():
     return HTMLResponse(PRESCRIPTION_FORM.read_text(encoding="utf-8"))
+
+
+@app.get(
+    "/prescriptions/{prescription_id}",
+    response_class=HTMLResponse,
+    summary="صفحهٔ نسخه و نتیجهٔ بررسی قوانین",
+)
+def prescription_page(prescription_id: int, session: DbSession):
+    prescription = session.get(Prescription, prescription_id)
+    if prescription is None:
+        raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
+    return HTMLResponse(PRESCRIPTION_DETAIL.read_text(encoding="utf-8"))
 
 
 @app.post(
@@ -215,6 +359,96 @@ def create_prescription(payload: PrescriptionCreate, session: DbSession):
                                                     prescription.status),
         created_at=prescription.created_at,
         message="کد ملی معتبر است؛ نسخه با وضعیت «در انتظار دریافت» ثبت شد.",
+    )
+
+
+@app.get(
+    "/api/v1/rules",
+    response_model=list[RuleOut],
+    summary="فهرست قوانین نسخه‌بندی‌شده",
+)
+def list_rules(session: DbSession):
+    today = date.today().isoformat()
+    rules = _load_rules(session)
+    active_keys = {(r.code, r.version) for r in active_rules(rules, today)}
+    return [_rule_out(rule, active_keys) for rule in rules]
+
+
+@app.post(
+    "/api/v1/prescriptions/{prescription_id}/items",
+    response_model=ItemEvaluationOut,
+    status_code=201,
+    summary="افزودن قلم دارویی به نسخه و بررسی آن با قوانین",
+)
+def add_prescription_item(
+    prescription_id: int,
+    payload: PrescriptionItemCreate,
+    session: DbSession,
+):
+    prescription = session.get(Prescription, prescription_id)
+    if prescription is None:
+        raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
+
+    drug_code = _norm(payload.drug_code)
+    if not drug_code:
+        raise HTTPException(status_code=422, detail="کد دارو را وارد کنید.")
+    if len(drug_code) > 64:
+        raise HTTPException(status_code=422, detail="کد دارو بیش از حد بلند است.")
+    if payload.quantity is not None and payload.quantity <= 0:
+        raise HTTPException(status_code=422,
+                            detail="مقدار/تعداد باید بزرگ‌تر از صفر باشد.")
+
+    item = PrescriptionItem(
+        prescription_id=prescription_id,
+        drug_code=drug_code,
+        quantity=payload.quantity,
+        is_electronic=payload.is_electronic,
+        created_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+    )
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+
+    rules = _load_rules(session)
+    drug = session.get(Drug, drug_code)
+    today = date.today().isoformat()
+    return _item_evaluation(item, drug, rules, today)
+
+
+@app.get(
+    "/api/v1/prescriptions/{prescription_id}/evaluation",
+    response_model=PrescriptionEvaluationOut,
+    summary="نتیجهٔ بررسی قوانین اقلام نسخه",
+)
+def evaluate_prescription(prescription_id: int, session: DbSession):
+    prescription = session.get(Prescription, prescription_id)
+    if prescription is None:
+        raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
+
+    rules = _load_rules(session)
+    items = list(session.scalars(
+        select(PrescriptionItem)
+        .where(PrescriptionItem.prescription_id == prescription_id)
+        .order_by(PrescriptionItem.id)
+    ).all())
+
+    drugs: dict[str, Drug] = {}
+    codes = {item.drug_code for item in items}
+    if codes:
+        rows = session.scalars(select(Drug).where(Drug.code.in_(codes))).all()
+        drugs = {d.code: d for d in rows}
+
+    today = date.today().isoformat()
+    return PrescriptionEvaluationOut(
+        prescription_id=prescription.id,
+        tracking_code=prescription.tracking_code,
+        status=prescription.status,
+        status_label=PRESCRIPTION_STATUS_LABELS.get(prescription.status,
+                                                    prescription.status),
+        items=[
+            _item_evaluation(item, drugs.get(item.drug_code), rules, today)
+            for item in items
+        ],
     )
 
 
