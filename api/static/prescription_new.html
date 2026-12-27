@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ثبت نسخه — فارماکوپهٔ تأمین اجتماعی</title>
+<style>
+  :root {
+    --bg: #f5f7f9;
+    --card: #ffffff;
+    --text: #1f2933;
+    --muted: #5f6b76;
+    --border: #d5dce3;
+    --primary: #0f6b5c;
+    --primary-hover: #0c574b;
+    --ok-bg: #e6f4ea;
+    --ok-fg: #1e5c2f;
+    --err-bg: #fdecea;
+    --err-fg: #8c1d18;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+    padding: 24px;
+  }
+  main.card {
+    width: 100%;
+    max-width: 460px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 28px 26px 24px;
+    box-shadow: 0 6px 24px rgba(31, 41, 51, 0.08);
+  }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  .hint { color: var(--muted); font-size: 14px; margin: 0 0 22px; line-height: 1.8; }
+  label { display: block; font-size: 15px; margin: 0 0 6px; font-weight: 600; }
+  input {
+    width: 100%;
+    font: inherit;
+    font-size: 17px;
+    padding: 12px 14px;
+    margin-bottom: 18px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+    text-align: right;
+    direction: ltr;
+  }
+  input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+  button {
+    width: 100%;
+    font: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    padding: 12px 16px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--primary-hover); }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  .result {
+    margin-top: 18px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    font-size: 15px;
+    line-height: 1.9;
+  }
+  .result.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .result.error { background: var(--err-bg); color: var(--err-fg); }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>ثبت نسخه</h1>
+  <p class="hint">کد ملی بیمار و کد رهگیری نسخه را وارد کنید. ارقام فارسی و عربی خودکار به لاتین تبدیل می‌شوند.</p>
+  <form id="intake-form" novalidate>
+    <label for="national_code">کد ملی بیمار</label>
+    <input id="national_code" name="national_code" type="text" inputmode="numeric"
+           autocomplete="off" maxlength="16" required placeholder="مثلاً ۰۴۹۹۳۷۰۸۹۹">
+    <label for="tracking_code">کد رهگیری نسخه</label>
+    <input id="tracking_code" name="tracking_code" type="text" autocomplete="off"
+           maxlength="100" required placeholder="کد رهگیری روی نسخه">
+    <button type="submit" id="submit-btn">ثبت نسخه</button>
+  </form>
+  <div id="result" class="result" role="status" aria-live="polite" hidden></div>
+</main>
+<script>
+(function () {
+  "use strict";
+
+  var FAR = "\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9";
+  var ARB = "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669";
+
+  function normalizeDigits(value) {
+    var out = "";
+    for (var i = 0; i < value.length; i++) {
+      var ch = value.charAt(i);
+      var fi = FAR.indexOf(ch);
+      var ai = ARB.indexOf(ch);
+      if (fi >= 0) out += String(fi);
+      else if (ai >= 0) out += String(ai);
+      else out += ch;
+    }
+    return out;
+  }
+
+  var form = document.getElementById("intake-form");
+  var nationalInput = document.getElementById("national_code");
+  var trackingInput = document.getElementById("tracking_code");
+  var submitBtn = document.getElementById("submit-btn");
+  var resultBox = document.getElementById("result");
+
+  [nationalInput, trackingInput].forEach(function (el) {
+    el.addEventListener("input", function () {
+      var normalized = normalizeDigits(el.value);
+      if (normalized !== el.value) {
+        var pos = el.selectionStart;
+        el.value = normalized;
+        if (pos !== null) el.setSelectionRange(pos, pos);
+      }
+    });
+  });
+
+  function show(kind, text) {
+    resultBox.hidden = false;
+    resultBox.className = "result " + kind;
+    resultBox.textContent = text;
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    resultBox.hidden = true;
+
+    var national = normalizeDigits(nationalInput.value).trim();
+    var tracking = normalizeDigits(trackingInput.value).trim();
+    if (!national) { show("error", "کد ملی را وارد کنید."); nationalInput.focus(); return; }
+    if (!tracking) { show("error", "کد رهگیری نسخه را وارد کنید."); trackingInput.focus(); return; }
+
+    submitBtn.disabled = true;
+    fetch("/api/v1/prescriptions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ national_code: national, tracking_code: tracking })
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (res.ok) {
+            show("ok", data.message + " (شمارهٔ ثبت: " + data.id + ")");
+            form.reset();
+            nationalInput.focus();
+          } else {
+            var detail = typeof data.detail === "string"
+              ? data.detail : "اطلاعات واردشده نامعتبر است.";
+            show("error", detail);
+          }
+        });
+      })
+      .catch(function () {
+        show("error", "ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+      })
+      .then(function () { submitBtn.disabled = false; });
+  });
+})();
+</script>
+</body>
+</html>

@@ -116,3 +116,17 @@ class Codebook(Base):
     list_name: Mapped[str] = mapped_column(String, primary_key=True)
     value: Mapped[str] = mapped_column(String, primary_key=True)
     label: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class Prescription(Base):
+    """نسخهٔ ثبت‌شده در پذیرش — هنوز از سامانهٔ بیمه دریافت نشده است."""
+
+    __tablename__ = "prescription"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    national_code: Mapped[str] = mapped_column(String(10), nullable=False)
+    tracking_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="pending_retrieval"
+    )
+    created_at: Mapped[str] = mapped_column(String, nullable=False)

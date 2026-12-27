@@ -8,15 +8,26 @@
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
-from db.models import CrawlRun, Drug, DrugSpecialty, Specialty
+from db.models import CrawlRun, Drug, DrugSpecialty, Prescription, Specialty
 from db.session import get_session
+
+from .validation import normalize_digits, validate_national_code
+
+PRESCRIPTION_FORM = Path(__file__).resolve().parent / "static" / "prescription_new.html"
+
+PRESCRIPTION_STATUS_LABELS = {
+    "pending_retrieval": "در انتظار دریافت",
+}
 
 # ارقام فارسی/عربی و حرف عربی «ي» برای جست‌وجو یکدست می‌شوند.
 _FA_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩ي", "01234567890123456789ی")
@@ -105,6 +116,21 @@ class LatestRun(BaseModel):
     quality: RunQuality
 
 
+class PrescriptionCreate(BaseModel):
+    national_code: str = Field(description="کد ملی ۱۰ رقمی؛ ارقام فارسی و عربی هم پذیرفته می‌شوند")
+    tracking_code: str = Field(description="کد رهگیری نسخه")
+
+
+class PrescriptionOut(BaseModel):
+    id: int = Field(description="شمارهٔ ثبت نسخه")
+    national_code: str = Field(description="کد ملی یکدست‌شده (ارقام لاتین)")
+    tracking_code: str = Field(description="کد رهگیری یکدست‌شده (ارقام لاتین)")
+    status: str = Field(description="کد وضعیت: pending_retrieval")
+    status_label: str = Field(description="وضعیت فارسی: «در انتظار دریافت»")
+    created_at: str = Field(description="زمان ثبت (ISO-8601 UTC)")
+    message: str = Field(description="نتیجهٔ اعتبارسنجی برای نمایش به کاربر")
+
+
 # --------------------------------------------------------------------------- #
 # تبدیل مدل‌ها
 # --------------------------------------------------------------------------- #
@@ -140,7 +166,56 @@ def root():
         "مستندات": "/docs",
         "جست‌وجوی دارو": "/api/v1/drugs?q=verapamil",
         "آخرین اجرا": "/api/v1/runs/latest",
+        "فرم ثبت نسخه": "/prescriptions/new",
     }
+
+
+@app.get(
+    "/prescriptions/new",
+    response_class=HTMLResponse,
+    summary="فرم ثبت نسخه (صفحهٔ وب فارسی)",
+)
+def prescription_form():
+    return HTMLResponse(PRESCRIPTION_FORM.read_text(encoding="utf-8"))
+
+
+@app.post(
+    "/api/v1/prescriptions",
+    response_model=PrescriptionOut,
+    status_code=201,
+    summary="ثبت نسخهٔ خام و اعتبارسنجی کد ملی",
+)
+def create_prescription(payload: PrescriptionCreate, session: DbSession):
+    valid, national_code, message = validate_national_code(payload.national_code)
+    if not valid:
+        raise HTTPException(status_code=422, detail=message)
+
+    tracking_code = normalize_digits(payload.tracking_code)
+    if not tracking_code:
+        raise HTTPException(status_code=422, detail="کد رهگیری نسخه را وارد کنید.")
+    if len(tracking_code) > 100:
+        raise HTTPException(status_code=422, detail="کد رهگیری نسخه بیش از حد بلند است.")
+
+    prescription = Prescription(
+        national_code=national_code,
+        tracking_code=tracking_code,
+        status="pending_retrieval",
+        created_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+    )
+    session.add(prescription)
+    session.commit()
+    session.refresh(prescription)
+
+    return PrescriptionOut(
+        id=prescription.id,
+        national_code=prescription.national_code,
+        tracking_code=prescription.tracking_code,
+        status=prescription.status,
+        status_label=PRESCRIPTION_STATUS_LABELS.get(prescription.status,
+                                                    prescription.status),
+        created_at=prescription.created_at,
+        message="کد ملی معتبر است؛ نسخه با وضعیت «در انتظار دریافت» ثبت شد.",
+    )
 
 
 @app.get(
