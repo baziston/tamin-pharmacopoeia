@@ -1,0 +1,21 @@
+زمان (UTC): 2026-12-27T01:52:26+00:00
+مرحله: دریافت کاتالوگ
+نوع خطا: RuntimeError
+پیام: GET https://darman.tamin.ir/Forms/Public/Druglist.aspx ناموفق: ConnectTimeout(MaxRetryError("HTTPSConnectionPool(host='darman.tamin.ir', port=443): Max retries exceeded with url: /Forms/Public/Druglist.aspx (Caused by ConnectTimeoutError(<HTTPSConnection(host='darman.tamin.ir', port=443) at 0x7f8511712030>, 'Connection to darman.tamin.ir timed out. (connect timeout=45)'))"))
+درخواست آخر: GET https://darman.tamin.ir/Forms/Public/Druglist.aspx
+وضعیت آخر: ConnectTimeout
+
+traceback:
+Traceback (most recent call last):
+  File "/home/runner/work/tamin-pharmacopoeia/tamin-pharmacopoeia/scraper/tamin_scrape.py", line 866, in main
+    drugs, codebooks, last_update, total_rows, stat = crawl(
+                                                      ^^^^^^
+  File "/home/runner/work/tamin-pharmacopoeia/tamin-pharmacopoeia/scraper/tamin_scrape.py", line 719, in crawl
+    first_html = client.open()
+                 ^^^^^^^^^^^^^
+  File "/home/runner/work/tamin-pharmacopoeia/tamin-pharmacopoeia/scraper/tamin_scrape.py", line 287, in open
+    r = self._req("GET", BASE)
+        ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/tamin-pharmacopoeia/tamin-pharmacopoeia/scraper/tamin_scrape.py", line 240, in _req
+    raise RuntimeError(f"{method} {url} ناموفق: {last}")
+RuntimeError: GET https://darman.tamin.ir/Forms/Public/Druglist.aspx ناموفق: ConnectTimeout(MaxRetryError("HTTPSConnectionPool(host='darman.tamin.ir', port=443): Max retries exceeded with url: /Forms/Public/Druglist.aspx (Caused by ConnectTimeoutError(<HTTPSConnection(host='darman.tamin.ir', port=443) at 0x7f8511712030>, 'Connection to darman.tamin.ir timed out. (connect timeout=45)'))"))
