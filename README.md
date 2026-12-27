@@ -121,14 +121,16 @@ python -m pytest tests -q                           # تست‌های واحد
 
 ---
 
-## ۴٫۵) سرویس API (FastAPI)
+## ۴٫۵) سرویس API (FastAPI) و PostgreSQL
 
-سرویس خواندنی روی همان `data/tamin.db`؛ همهٔ مبلغ‌ها به **ریال** است و
+سرویس خواندنی روی پایگاه دادهٔ فارماکوپه؛ همهٔ مبلغ‌ها به **ریال** است و
 مستندات Swagger در `/docs` در دسترس است.
 
 ```bash
-# با Docker
-docker compose up --build
+# با Docker: PostgreSQL + مهاجرت Alembic + API
+docker compose up --build -d          # db، migrate (alembic upgrade head)، api
+# انتقال داده از SQLite موجود به PostgreSQL (اختیاری اما برای پایگاه دادهٔ فعلی لازم)
+docker compose run --rm migrate python -m db.transfer --source data/tamin.db
 # سپس در مرورگر: http://localhost:8000/docs
 
 # بدون Docker (از ریشهٔ مخزن)
@@ -143,10 +145,24 @@ uvicorn api.main:app --reload
 | `GET /api/v1/drugs/{code}` | جزئیات یک دارو + تخصص‌های مرتبط و نامرتبط |
 | `GET /api/v1/runs/latest` | خلاصهٔ آخرین اجرای استخراج و کیفیت داده |
 
-مسیر پایگاه داده با متغیر محیطی `TAMIN_DB` قابل تغییر است (پیش‌فرض
-`data/tamin.db`). اگر فایل وجود نداشته باشد، سرویس با ساختار `schema.sql` یک
-پایگاه دادهٔ خالی می‌سازد و پاسخ‌های خالی/۴۰۴ برمی‌گرداند. در Docker، پوشهٔ
-`data/` به‌صورت volume به کانتینر وصل می‌شود.
+**پایگاه داده:** سرویس با SQLAlchemy کار می‌کند. در `docker-compose.yml`
+متغیر `DATABASE_URL=postgresql+psycopg://tamin:tamin@db:5432/tamin` تنظیم شده
+و API روی PostgreSQL است. اگر `DATABASE_URL` تنظیم نشده باشد (پیش‌نمایش/توسعه)،
+همان SQLite محلی (`TAMIN_DB` یا `data/tamin.db`) استفاده می‌شود و در صورت
+نبود فایل/جدول ساخته می‌شود.
+
+**مدل‌ها و مهاجرت:** مدل‌های SQLAlchemy در `db/models.py` و مهاجرت‌ها در
+`alembic/` هستند:
+
+```bash
+export DATABASE_URL=postgresql+psycopg://tamin:tamin@localhost:5432/tamin
+alembic upgrade head
+python -m db.transfer --source data/tamin.db      # انتقال + بررسی برابری ردیف‌ها
+```
+
+اسکریپت انتقال (`db/transfer.py`) جدول‌ها را به ترتیب وابستگی‌ها پاک و درج
+می‌کند، دنبالهٔ `run_id` را در PostgreSQL جلو می‌برد و در پایان همهٔ ردیف‌های
+شش جدول را ردیف‌به‌ردیف با SQLite مقایسه می‌کند؛ هر اختلافی با خطا متوقف می‌شود.
 
 ---
 

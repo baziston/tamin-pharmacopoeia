@@ -1,0 +1,118 @@
+"""مدل‌های SQLAlchemy فارماکوپه — مطابق schema.sql (SQLite) و مهاجرت Alembic."""
+from __future__ import annotations
+
+from sqlalchemy import CheckConstraint, Float, ForeignKey, Integer, String
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class CrawlRun(Base):
+    __tablename__ = "crawl_run"
+
+    run_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    started_at: Mapped[str] = mapped_column(String, nullable=False)
+    finished_at: Mapped[str | None] = mapped_column(String)
+    source_url: Mapped[str] = mapped_column(String, nullable=False)
+    page_last_update: Mapped[str | None] = mapped_column(String)
+    reported_rows: Mapped[int | None] = mapped_column(Integer)
+    scraped_rows: Mapped[int | None] = mapped_column(Integer, server_default="0")
+    rows_seen: Mapped[int | None] = mapped_column(Integer, server_default="0")
+    duplicate_rows: Mapped[int | None] = mapped_column(Integer, server_default="0")
+    conflict_rows: Mapped[int | None] = mapped_column(Integer, server_default="0")
+    status: Mapped[str | None] = mapped_column(String, server_default="running")
+    note: Mapped[str | None] = mapped_column(String)
+
+
+class Drug(Base):
+    __tablename__ = "drug"
+
+    code: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    name_norm: Mapped[str | None] = mapped_column(String)
+    shape: Mapped[str | None] = mapped_column(String)
+    insured: Mapped[str | None] = mapped_column(String)
+    hospital_only: Mapped[int | None] = mapped_column(Integer)
+    office_presence: Mapped[int | None] = mapped_column(Integer)
+    dossier_required: Mapped[int | None] = mapped_column(Integer)
+    prescribe_cap: Mapped[str | None] = mapped_column(String)
+    prescribe_cap_num: Mapped[float | None] = mapped_column(Float)
+    special_disease: Mapped[int | None] = mapped_column(Integer)
+    barcode_required: Mapped[int | None] = mapped_column(Integer)
+    e_prescription_only: Mapped[int | None] = mapped_column(Integer)
+    price_without_subsidy: Mapped[int | None] = mapped_column(Integer)
+    org_share_percent: Mapped[float | None] = mapped_column(Float)
+    gov_subsidy: Mapped[int | None] = mapped_column(Integer)
+    org_accepted_total: Mapped[int | None] = mapped_column(Integer)
+    first_seen_run: Mapped[int | None] = mapped_column(
+        ForeignKey("crawl_run.run_id", name="fk_drug_first_seen_run")
+    )
+    last_seen_run: Mapped[int | None] = mapped_column(
+        ForeignKey("crawl_run.run_id", name="fk_drug_last_seen_run")
+    )
+    updated_at: Mapped[str | None] = mapped_column(String)
+
+
+class DrugSnapshot(Base):
+    __tablename__ = "drug_snapshot"
+
+    run_id: Mapped[int] = mapped_column(
+        ForeignKey("crawl_run.run_id", ondelete="CASCADE", name="fk_snapshot_run"),
+        primary_key=True,
+    )
+    code: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    insured: Mapped[str | None] = mapped_column(String)
+    hospital_only: Mapped[int | None] = mapped_column(Integer)
+    office_presence: Mapped[int | None] = mapped_column(Integer)
+    dossier_required: Mapped[int | None] = mapped_column(Integer)
+    prescribe_cap: Mapped[str | None] = mapped_column(String)
+    special_disease: Mapped[int | None] = mapped_column(Integer)
+    barcode_required: Mapped[int | None] = mapped_column(Integer)
+    e_prescription_only: Mapped[int | None] = mapped_column(Integer)
+    price_without_subsidy: Mapped[int | None] = mapped_column(Integer)
+    org_share_percent: Mapped[float | None] = mapped_column(Float)
+    gov_subsidy: Mapped[int | None] = mapped_column(Integer)
+    org_accepted_total: Mapped[int | None] = mapped_column(Integer)
+
+
+class Specialty(Base):
+    __tablename__ = "specialty"
+
+    code: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    name_norm: Mapped[str | None] = mapped_column(String)
+
+
+class DrugSpecialty(Base):
+    __tablename__ = "drug_specialty"
+    __table_args__ = (
+        CheckConstraint("relation IN ('related','non_related')",
+                        name="ck_drug_specialty_relation"),
+    )
+
+    drug_code: Mapped[str] = mapped_column(
+        ForeignKey("drug.code", ondelete="CASCADE", name="fk_ds_drug"), primary_key=True
+    )
+    specialty_code: Mapped[str] = mapped_column(
+        ForeignKey("specialty.code", ondelete="CASCADE", name="fk_ds_specialty"),
+        primary_key=True,
+    )
+    relation: Mapped[str] = mapped_column(String, primary_key=True)
+    status: Mapped[str | None] = mapped_column(String)
+    status_date: Mapped[str | None] = mapped_column(String)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("crawl_run.run_id"))
+
+
+class Codebook(Base):
+    __tablename__ = "codebook"
+
+    run_id: Mapped[int] = mapped_column(
+        ForeignKey("crawl_run.run_id", ondelete="CASCADE", name="fk_codebook_run"),
+        primary_key=True,
+    )
+    list_name: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[str] = mapped_column(String, primary_key=True)
+    label: Mapped[str] = mapped_column(String, nullable=False)

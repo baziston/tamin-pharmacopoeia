@@ -1,17 +1,22 @@
 """سرویس FastAPI فارماکوپهٔ تأمین اجتماعی.
 
+پایگاه داده با SQLAlchemy خوانده می‌شود؛ در docker-compose به PostgreSQL وصل
+است (DATABASE_URL) و در نبود آن همان SQLite محلی (data/tamin.db) به کار می‌رود.
+
 اجرا (توسعه):   uvicorn api.main:app --reload
 اجرا (Docker):  docker compose up --build  →  http://localhost:8000/docs
 """
 from __future__ import annotations
 
-import sqlite3
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.orm import Session
 
-from .db import connect
+from db.models import CrawlRun, Drug, DrugSpecialty, Specialty
+from db.session import get_session
 
 # ارقام فارسی/عربی و حرف عربی «ي» برای جست‌وجو یکدست می‌شوند.
 _FA_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩ي", "01234567890123456789ی")
@@ -30,20 +35,7 @@ app = FastAPI(
     version="1.0.0",
 )
 
-
-def get_db():
-    con = connect()
-    try:
-        yield con
-    finally:
-        con.close()
-
-
-Db = Annotated[sqlite3.Connection, Depends(get_db)]
-
-
-def _col(row: sqlite3.Row, name: str, default=None):
-    return row[name] if name in row.keys() else default
+DbSession = Annotated[Session, Depends(get_session)]
 
 
 def _bool(value):
@@ -114,27 +106,27 @@ class LatestRun(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
-# تبدیل ردیف‌ها
+# تبدیل مدل‌ها
 # --------------------------------------------------------------------------- #
-def _drug_out(row: sqlite3.Row) -> DrugOut:
+def _drug_out(d: Drug) -> DrugOut:
     return DrugOut(
-        code=row["code"],
-        name=row["name"],
-        shape=_col(row, "shape"),
-        insured=_col(row, "insured"),
-        hospital_only=_bool(_col(row, "hospital_only")),
-        office_presence=_bool(_col(row, "office_presence")),
-        dossier_required=_bool(_col(row, "dossier_required")),
-        prescribe_cap=_col(row, "prescribe_cap"),
-        prescribe_cap_num=_col(row, "prescribe_cap_num"),
-        special_disease=_bool(_col(row, "special_disease")),
-        barcode_required=_bool(_col(row, "barcode_required")),
-        e_prescription_only=_bool(_col(row, "e_prescription_only")),
-        price_without_subsidy_rial=_col(row, "price_without_subsidy"),
-        org_share_percent=_col(row, "org_share_percent"),
-        gov_subsidy_rial=_col(row, "gov_subsidy"),
-        org_accepted_total_rial=_col(row, "org_accepted_total"),
-        updated_at=_col(row, "updated_at"),
+        code=d.code,
+        name=d.name,
+        shape=d.shape,
+        insured=d.insured,
+        hospital_only=_bool(d.hospital_only),
+        office_presence=_bool(d.office_presence),
+        dossier_required=_bool(d.dossier_required),
+        prescribe_cap=d.prescribe_cap,
+        prescribe_cap_num=d.prescribe_cap_num,
+        special_disease=_bool(d.special_disease),
+        barcode_required=_bool(d.barcode_required),
+        e_prescription_only=_bool(d.e_prescription_only),
+        price_without_subsidy_rial=d.price_without_subsidy,
+        org_share_percent=d.org_share_percent,
+        gov_subsidy_rial=d.gov_subsidy,
+        org_accepted_total_rial=d.org_accepted_total,
+        updated_at=d.updated_at,
     )
 
 
@@ -157,7 +149,7 @@ def root():
     summary="جست‌وجوی دارو با نام یا کد",
 )
 def search_drugs(
-    con: Db,
+    session: DbSession,
     q: Annotated[str, Query(min_length=1, description="بخشی از نام دارو یا کد دارو")],
     limit: Annotated[int, Query(ge=1, le=200, description="حداکثر تعداد نتیجه")] = 50,
     offset: Annotated[int, Query(ge=0, description="تعداد نتیجه‌های ردشده")] = 0,
@@ -165,17 +157,19 @@ def search_drugs(
     needle = _norm(q)
     like = f"%{needle.lower()}%"
     prefix = f"{needle}%"
-    where = "(code = ? OR code LIKE ? OR name_norm LIKE ?)"
-    params = (needle, prefix, like)
+    condition = or_(Drug.code == needle, Drug.code.like(prefix),
+                    Drug.name_norm.like(like))
 
-    total = con.execute(f"SELECT COUNT(*) FROM drug WHERE {where}", params).fetchone()[0]
-    rows = con.execute(
-        f"SELECT * FROM drug WHERE {where} "
-        "ORDER BY CASE WHEN code = ? THEN 0 ELSE 1 END, code LIMIT ? OFFSET ?",
-        (*params, needle, limit, offset),
-    ).fetchall()
+    total = session.scalar(select(func.count()).select_from(Drug).where(condition)) or 0
+    rows = session.scalars(
+        select(Drug)
+        .where(condition)
+        .order_by(case((Drug.code == needle, 0), else_=1), Drug.code)
+        .limit(limit)
+        .offset(offset)
+    ).all()
     return DrugSearchResult(
-        total=total, limit=limit, offset=offset, items=[_drug_out(r) for r in rows]
+        total=total, limit=limit, offset=offset, items=[_drug_out(d) for d in rows]
     )
 
 
@@ -184,30 +178,34 @@ def search_drugs(
     response_model=DrugDetail,
     summary="جزئیات یک دارو",
 )
-def get_drug(code: str, con: Db):
-    row = con.execute("SELECT * FROM drug WHERE code = ?", (_norm(code),)).fetchone()
-    if row is None:
+def get_drug(code: str, session: DbSession):
+    drug = session.get(Drug, _norm(code))
+    if drug is None:
         raise HTTPException(status_code=404, detail="دارویی با این کد پیدا نشد")
 
-    specs = con.execute(
-        """SELECT ds.relation, s.code, s.name, ds.status, ds.status_date
-           FROM drug_specialty ds
-           JOIN specialty s ON s.code = ds.specialty_code
-           WHERE ds.drug_code = ?
-           ORDER BY s.name""",
-        (row["code"],),
-    ).fetchall()
+    rows = session.execute(
+        select(
+            DrugSpecialty.relation,
+            Specialty.code,
+            Specialty.name,
+            DrugSpecialty.status,
+            DrugSpecialty.status_date,
+        )
+        .join(Specialty, Specialty.code == DrugSpecialty.specialty_code)
+        .where(DrugSpecialty.drug_code == drug.code)
+        .order_by(Specialty.name)
+    ).all()
     related = [
-        SpecialtyOut(code=r["code"], name=r["name"], status=r["status"],
-                     status_date=r["status_date"])
-        for r in specs if r["relation"] == "related"
+        SpecialtyOut(code=r.code, name=r.name, status=r.status,
+                     status_date=r.status_date)
+        for r in rows if r.relation == "related"
     ]
     non_related = [
-        SpecialtyOut(code=r["code"], name=r["name"], status=r["status"],
-                     status_date=r["status_date"])
-        for r in specs if r["relation"] == "non_related"
+        SpecialtyOut(code=r.code, name=r.name, status=r.status,
+                     status_date=r.status_date)
+        for r in rows if r.relation == "non_related"
     ]
-    base = _drug_out(row)
+    base = _drug_out(drug)
     return DrugDetail(
         **base.model_dump(),
         specialties_related=related,
@@ -220,33 +218,33 @@ def get_drug(code: str, con: Db):
     response_model=LatestRun,
     summary="خلاصهٔ آخرین اجرای استخراج و کیفیت داده",
 )
-def latest_run(con: Db):
-    row = con.execute("SELECT * FROM crawl_run ORDER BY run_id DESC LIMIT 1").fetchone()
-    if row is None:
+def latest_run(session: DbSession):
+    run = session.scalars(
+        select(CrawlRun).order_by(CrawlRun.run_id.desc()).limit(1)
+    ).first()
+    if run is None:
         raise HTTPException(status_code=404, detail="هنوز هیچ اجرای استخراجی ثبت نشده است")
 
-    reported = _col(row, "reported_rows")
-    scraped = _col(row, "scraped_rows", 0) or 0
-    rows_seen = _col(row, "rows_seen")
-    if rows_seen is None:
-        rows_seen = scraped
+    scraped = run.scraped_rows or 0
+    rows_seen = run.rows_seen if run.rows_seen is not None else scraped
+    reported = run.reported_rows
     missing = (reported - rows_seen) if reported is not None else None
 
     return LatestRun(
-        run_id=row["run_id"],
-        started_at=row["started_at"],
-        finished_at=_col(row, "finished_at"),
-        source_url=row["source_url"],
-        page_last_update=_col(row, "page_last_update"),
-        status=_col(row, "status", "running"),
+        run_id=run.run_id,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        source_url=run.source_url,
+        page_last_update=run.page_last_update,
+        status=run.status or "running",
         reported_rows=reported,
         scraped_rows=scraped,
         rows_seen=rows_seen,
         quality=RunQuality(
-            complete=_col(row, "status") == "ok",
+            complete=run.status == "ok",
             missing_rows=missing,
-            duplicate_rows=_col(row, "duplicate_rows", 0) or 0,
-            conflict_rows=_col(row, "conflict_rows", 0) or 0,
-            note=_col(row, "note"),
+            duplicate_rows=run.duplicate_rows or 0,
+            conflict_rows=run.conflict_rows or 0,
+            note=run.note,
         ),
     )

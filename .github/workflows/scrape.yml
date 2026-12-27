@@ -28,6 +28,9 @@ on:
     paths:
       - "scraper/**"
       - "api/**"
+      - "db/**"
+      - "alembic/**"
+      - "alembic.ini"
       - "tests/**"
       - "schema.sql"
       - "queries.sql"
@@ -44,6 +47,25 @@ jobs:
   scrape:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+
+    # PostgreSQL موقت برای تست مهاجرت Alembic و انتقال داده
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: tamin_test
+          POSTGRES_USER: tamin
+          POSTGRES_PASSWORD: tamin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tamin -d tamin_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://tamin:tamin@localhost:5432/tamin_test
 
     steps:
       - uses: actions/checkout@v7

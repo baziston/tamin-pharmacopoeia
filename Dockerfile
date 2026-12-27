@@ -10,6 +10,9 @@ COPY api/requirements.txt api/requirements.txt
 RUN pip install --no-cache-dir -r api/requirements.txt
 
 COPY schema.sql ./schema.sql
+COPY alembic.ini ./alembic.ini
+COPY alembic ./alembic
+COPY db ./db
 COPY api ./api
 
 EXPOSE 8000
