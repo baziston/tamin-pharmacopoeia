@@ -50,6 +50,8 @@ from .validation import normalize_digits, validate_national_code
 PRESCRIPTION_FORM = Path(__file__).resolve().parent / "static" / "prescription_new.html"
 PRESCRIPTION_DETAIL = (Path(__file__).resolve().parent / "static"
                        / "prescription_detail.html")
+PRESCRIPTION_PRINT = (Path(__file__).resolve().parent / "static"
+                      / "prescription_print.html")
 CONTRACTS_PAGE = Path(__file__).resolve().parent / "static" / "contracts.html"
 
 PRESCRIPTION_STATUS_LABELS = {
@@ -273,6 +275,7 @@ class PrescriptionEvaluationOut(BaseModel):
     tracking_code: str = Field(description="کد رهگیری نسخه")
     status: str = Field(description="کد وضعیت نسخه")
     status_label: str = Field(description="وضعیت فارسی نسخه")
+    created_at: str = Field(description="زمان ثبت نسخه (ISO-8601 UTC)")
     items: list[ItemEvaluationOut] = Field(description="اقلام نسخه و نتیجهٔ بررسی")
     supplementary_summary: SupplementarySummaryOut = Field(
         description="خلاصهٔ سهم بیمهٔ تکمیلی و سهم نهایی بیمار (ریال)"
@@ -569,6 +572,7 @@ def _prescription_evaluation(session: Session,
         status=prescription.status,
         status_label=PRESCRIPTION_STATUS_LABELS.get(prescription.status,
                                                     prescription.status),
+        created_at=prescription.created_at,
         items=item_outs,
         supplementary_summary=summary,
     )
@@ -607,6 +611,18 @@ def contracts_page():
 )
 def prescription_form():
     return HTMLResponse(PRESCRIPTION_FORM.read_text(encoding="utf-8"))
+
+
+@app.get(
+    "/prescriptions/{prescription_id}/print",
+    response_class=HTMLResponse,
+    summary="برگهٔ چاپی خلاصهٔ نسخه",
+)
+def prescription_print_page(prescription_id: int, session: DbSession):
+    prescription = session.get(Prescription, prescription_id)
+    if prescription is None:
+        raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
+    return HTMLResponse(PRESCRIPTION_PRINT.read_text(encoding="utf-8"))
 
 
 @app.get(

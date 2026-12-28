@@ -201,6 +201,7 @@
     <div class="meta">
       <span>کد رهگیری: <strong id="tracking-code">—</strong></span>
       <a href="/prescriptions/new">ثبت نسخهٔ جدید</a>
+      <a id="print-link" href="/prescriptions/new">چاپ خلاصهٔ نسخه</a>
     </div>
   </section>
 
@@ -281,6 +282,8 @@
   var prescriptionId = parseInt(
     location.pathname.split("/").filter(Boolean).pop() || "0", 10
   );
+  document.getElementById("print-link").href =
+    "/prescriptions/" + prescriptionId + "/print";
   var itemsBox = document.getElementById("items");
   var form = document.getElementById("item-form");
   var searchInput = document.getElementById("drug_search");

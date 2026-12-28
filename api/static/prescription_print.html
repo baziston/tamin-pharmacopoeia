@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>خلاصهٔ نسخه — فارماکوپهٔ تأمین اجتماعی</title>
+<style>
+  :root {
+    --text: #1f2933;
+    --muted: #5f6b76;
+    --border: #b6c0c9;
+    --primary: #0f6b5c;
+    --primary-hover: #0c574b;
+    --err-bg: #fdecea;
+    --err-fg: #8c1d18;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    background: #e9edf1;
+    color: var(--text);
+    font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+    line-height: 1.8;
+  }
+  .toolbar {
+    max-width: 190mm;
+    margin: 16px auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .toolbar button {
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    padding: 10px 22px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+  }
+  .toolbar button:hover { background: var(--primary-hover); }
+  .back-link {
+    color: var(--primary);
+    font-weight: 600;
+    text-decoration: none;
+    font-size: 14px;
+  }
+  .sheet {
+    width: 190mm;
+    min-height: 270mm;
+    margin: 0 auto 24px;
+    padding: 14mm 14mm 12mm;
+    background: #fff;
+    color: var(--text);
+    box-shadow: 0 6px 24px rgba(31, 41, 51, 0.12);
+    font-size: 10pt;
+  }
+  .print-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10mm;
+    border-bottom: 2px solid var(--text);
+    padding-bottom: 6mm;
+    margin-bottom: 7mm;
+  }
+  .print-header h1 { font-size: 20pt; margin: 0; }
+  .meta-grid { font-size: 10pt; min-width: 65mm; }
+  .meta-grid div { margin-bottom: 2px; }
+  .meta-grid span { color: var(--muted); }
+  .section-title {
+    font-size: 12pt;
+    font-weight: 700;
+    margin: 7mm 0 3mm;
+  }
+  table.items {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9pt;
+  }
+  table.items th, table.items td {
+    border: 1px solid var(--border);
+    padding: 1.8mm 2mm;
+    text-align: right;
+    vertical-align: top;
+  }
+  table.items th {
+    background: #eef1f4;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  table.items td.amount { white-space: nowrap; }
+  .summary-box {
+    margin-top: 7mm;
+    border: 2px solid var(--text);
+    border-radius: 3mm;
+    padding: 4mm 5mm;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4mm;
+  }
+  .summary-box .label { font-size: 12pt; font-weight: 700; }
+  .summary-box .final { font-size: 18pt; font-weight: 800; white-space: nowrap; }
+  .summary-sub { font-size: 9pt; color: var(--muted); margin-top: 1mm; }
+  .warnings-list {
+    margin: 0;
+    padding: 0 5mm 0 0;
+    font-size: 9.5pt;
+  }
+  .warnings-list li { margin-bottom: 2mm; }
+  .empty { color: var(--muted); font-size: 9.5pt; }
+  .result.error {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 10pt;
+  }
+  .footer {
+    margin-top: 9mm;
+    border-top: 1px solid var(--border);
+    padding-top: 3mm;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4mm;
+    font-size: 9pt;
+    color: var(--muted);
+  }
+  @media screen and (max-width: 800px) {
+    .toolbar { margin: 12px 10px; }
+    .sheet { width: auto; min-height: 0; margin: 0 10px 18px; padding: 16px; }
+    table.items { display: block; overflow-x: auto; }
+  }
+  @media print {
+    @page { size: A4; margin: 10mm; }
+    body { background: #fff; }
+    .no-print { display: none !important; }
+    .sheet {
+      width: auto;
+      min-height: 0;
+      margin: 0;
+      padding: 0;
+      box-shadow: none;
+    }
+    .summary-box { break-inside: avoid; }
+    table.items tr { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar no-print">
+  <button type="button" id="print-btn">چاپ</button>
+  <a class="back-link" id="back-link" href="/prescriptions/new">بازگشت به صفحهٔ نسخه</a>
+</div>
+
+<main class="sheet">
+  <header class="print-header">
+    <h1>خلاصهٔ نسخه</h1>
+    <div class="meta-grid">
+      <div><span>شمارهٔ نسخه:</span> <strong id="prescription-id">—</strong></div>
+      <div><span>کد رهگیری:</span> <strong id="tracking-code">—</strong></div>
+      <div><span>تاریخ ثبت:</span> <strong id="prescription-date">—</strong></div>
+      <div><span>وضعیت:</span> <strong id="prescription-status">—</strong></div>
+    </div>
+  </header>
+
+  <p id="load-error" class="result error" hidden></p>
+
+  <section>
+    <h2 class="section-title">اقلام نسخه</h2>
+    <table class="items">
+      <thead>
+        <tr>
+          <th>نام دارو</th>
+          <th>کد</th>
+          <th>تعداد</th>
+          <th>سهم بیمهٔ پایه</th>
+          <th>سهم بیمهٔ تکمیلی</th>
+          <th>سهم نهایی بیمار</th>
+        </tr>
+      </thead>
+      <tbody id="items-body">
+        <tr><td colspan="6" class="empty">در حال بارگذاری…</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="summary-box" id="summary-box" hidden>
+    <div>
+      <div class="label">سهم نهایی بیمار</div>
+      <div class="summary-sub" id="summary-sub"></div>
+    </div>
+    <div class="final" id="final-patient-share">—</div>
+  </section>
+
+  <section>
+    <h2 class="section-title">هشدارها و موارد نیازمند بررسی انسانی</h2>
+    <ul class="warnings-list" id="warnings-list">
+      <li class="empty">در حال بارگذاری…</li>
+    </ul>
+  </section>
+
+  <footer class="footer">
+    <span>سامانهٔ فارماکوپهٔ تأمین اجتماعی</span>
+    <span>زمان چاپ: <strong id="print-time">—</strong></span>
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var match = location.pathname.match(/\/prescriptions\/(\d+)\/print\/?$/);
+  var prescriptionId = match ? parseInt(match[1], 10) : 0;
+
+  var itemsBody = document.getElementById("items-body");
+  var loadError = document.getElementById("load-error");
+  var summaryBox = document.getElementById("summary-box");
+  var summarySub = document.getElementById("summary-sub");
+  var finalShare = document.getElementById("final-patient-share");
+  var warningsList = document.getElementById("warnings-list");
+  var printTime = document.getElementById("print-time");
+  var backLink = document.getElementById("back-link");
+  var printButton = document.getElementById("print-btn");
+
+  backLink.href = "/prescriptions/" + prescriptionId;
+
+  function make(tag, className, text) {
+    var el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = text;
+    return el;
+  }
+
+  function formatRial(value) {
+    if (value === null || value === undefined) return "نامشخص";
+    try {
+      return Number(value).toLocaleString("fa-IR") + " ریال";
+    } catch (e) {
+      return String(value) + " ریال";
+    }
+  }
+
+  function formatQuantity(value) {
+    if (value === null || value === undefined) return "نامشخص";
+    try {
+      return Number(value).toLocaleString("fa-IR");
+    } catch (e) {
+      return String(value);
+    }
+  }
+
+  function formatDate(value) {
+    if (!value) return "—";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+    try {
+      return date.toLocaleDateString("fa-IR");
+    } catch (e) {
+      return String(value);
+    }
+  }
+
+  function updatePrintTime() {
+    try {
+      printTime.textContent = new Date().toLocaleString("fa-IR");
+    } catch (e) {
+      printTime.textContent = new Date().toISOString();
+    }
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function renderWarnings(data) {
+    clearNode(warningsList);
+    var entries = [];
+    var seen = {};
+    function addEntry(text) {
+      if (!text || seen[text]) return;
+      seen[text] = true;
+      entries.push(text);
+    }
+
+    var summary = data.supplementary_summary || {};
+    (summary.warnings || []).forEach(function (warning) {
+      addEntry(warning);
+    });
+
+    (data.items || []).forEach(function (item) {
+      var label = item.drug_name || ("دارو با کد " + item.drug_code);
+      var base = item.base_insurance || {};
+      var supp = item.supplementary || {};
+
+      (base.warnings || []).forEach(function (warning) {
+        addEntry(label + ": " + warning);
+      });
+      (supp.warnings || []).forEach(function (warning) {
+        addEntry(label + ": " + warning);
+      });
+
+      (item.checks || []).forEach(function (check) {
+        if (check.status === "confirmed") return;
+        addEntry(label + " — " + check.title + " (" + check.status_label + "): " +
+          check.message);
+      });
+    });
+
+    if (!entries.length) {
+      warningsList.appendChild(make("li", "empty", "هشداری وجود ندارد."));
+      return;
+    }
+    entries.forEach(function (text) {
+      warningsList.appendChild(make("li", null, text));
+    });
+  }
+
+  function renderItems(items) {
+    clearNode(itemsBody);
+    if (!items || !items.length) {
+      var emptyRow = make("tr");
+      var emptyCell = make("td", "empty", "قلمی برای این نسخه ثبت نشده است.");
+      emptyCell.colSpan = 6;
+      emptyRow.appendChild(emptyCell);
+      itemsBody.appendChild(emptyRow);
+      return;
+    }
+
+    items.forEach(function (item) {
+      var base = item.base_insurance || {};
+      var supp = item.supplementary || {};
+      var row = make("tr");
+
+      row.appendChild(make("td", null, item.drug_name || ("دارو با کد " + item.drug_code)));
+      row.appendChild(make("td", null, item.drug_code));
+      row.appendChild(make("td", null, formatQuantity(item.quantity)));
+      row.appendChild(make("td", "amount", formatRial(base.patient_share_rial)));
+      row.appendChild(make("td", "amount", formatRial(supp.supplementary_share_rial)));
+      row.appendChild(make("td", "amount", formatRial(supp.final_patient_share_rial)));
+      itemsBody.appendChild(row);
+    });
+  }
+
+  function render(data) {
+    document.getElementById("prescription-id").textContent = data.prescription_id;
+    document.getElementById("tracking-code").textContent = data.tracking_code || "—";
+    document.getElementById("prescription-date").textContent = formatDate(data.created_at);
+    document.getElementById("prescription-status").textContent =
+      data.status_label || data.status || "—";
+
+    renderItems(data.items);
+
+    var summary = data.supplementary_summary || {};
+    summaryBox.hidden = false;
+    finalShare.textContent = formatRial(summary.total_final_patient_share_rial);
+    summarySub.textContent =
+      "جمع سهم بیمار بیمهٔ پایه: " +
+      formatRial(summary.total_base_patient_share_rial) +
+      " | جمع سهم بیمهٔ تکمیلی: " +
+      formatRial(summary.total_supplementary_rial);
+
+    renderWarnings(data);
+  }
+
+  function loadEvaluation() {
+    fetch("/api/v1/prescriptions/" + prescriptionId + "/evaluation")
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            throw new Error(typeof data.detail === "string"
+              ? data.detail : "بارگذاری اطلاعات نسخه ناموفق بود.");
+          }
+          render(data);
+        });
+      })
+      .catch(function (err) {
+        loadError.hidden = false;
+        loadError.textContent = err.message || "ارتباط با سرور برقرار نشد.";
+        clearNode(itemsBody);
+        var row = make("tr");
+        var cell = make("td", "empty", "اطلاعات نسخه بارگذاری نشد.");
+        cell.colSpan = 6;
+        row.appendChild(cell);
+        itemsBody.appendChild(row);
+        clearNode(warningsList);
+        warningsList.appendChild(make("li", "empty", "اطلاعات هشدارها بارگذاری نشد."));
+      });
+  }
+
+  printButton.addEventListener("click", function () {
+    updatePrintTime();
+    window.print();
+  });
+  window.addEventListener("beforeprint", updatePrintTime);
+
+  updatePrintTime();
+  loadEvaluation();
+})();
+</script>
+</body>
+</html>
