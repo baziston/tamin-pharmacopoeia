@@ -15,6 +15,7 @@ COPY alembic ./alembic
 COPY db ./db
 COPY rules ./rules
 COPY finance ./finance
+COPY tamin_adapter ./tamin_adapter
 COPY api ./api
 
 EXPOSE 8000

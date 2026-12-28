@@ -44,6 +44,7 @@ from rules.engine import (
     evaluate_item,
 )
 from rules.seed import ensure_default_rules
+from tamin_adapter.client import retrieve_prescription as fetch_tamin_prescription
 
 from .validation import normalize_digits, validate_national_code
 
@@ -56,6 +57,10 @@ CONTRACTS_PAGE = Path(__file__).resolve().parent / "static" / "contracts.html"
 
 PRESCRIPTION_STATUS_LABELS = {
     "pending_retrieval": "در انتظار دریافت",
+    "awaiting_manual": "منتظر ورود دستی",
+    "needs_session": "نیازمند نشست معتبر",
+    "retrieved": "دریافت‌شده",
+    "retrieval_failed": "خطای دریافت",
 }
 
 # ارقام فارسی/عربی و حرف عربی «ي» برای جست‌وجو یکدست می‌شوند.
@@ -270,6 +275,17 @@ class ItemEvaluationOut(BaseModel):
     )
 
 
+class RetrievalInfoOut(BaseModel):
+    message: str | None = Field(description="پیام آخرین تلاش دریافت از سامانهٔ تأمین")
+    retrieved_at: str | None = Field(description="زمان موفق دریافت (ISO-8601 UTC)")
+    patient_name: str | None = Field(description="نام بیمار (در صورت دریافت؛ نامشخص اگر موجود نبود)")
+    prescription_date: str | None = Field(description="تاریخ نسخه (یا نامشخص)")
+    doctor_name: str | None = Field(description="پزشک تجویزکننده (یا نامشخص)")
+    doctor_specialty: str | None = Field(description="تخصص پزشک (یا نامشخص)")
+    upstream_status: str | None = Field(description="وضعیت نسخه در سامانهٔ تأمین (یا نامشخص)")
+    has_raw_response: bool = Field(description="آیا پاسخ خام سرویس ذخیره شده است؟")
+
+
 class PrescriptionEvaluationOut(BaseModel):
     prescription_id: int = Field(description="شناسه نسخه")
     tracking_code: str = Field(description="کد رهگیری نسخه")
@@ -279,6 +295,9 @@ class PrescriptionEvaluationOut(BaseModel):
     items: list[ItemEvaluationOut] = Field(description="اقلام نسخه و نتیجهٔ بررسی")
     supplementary_summary: SupplementarySummaryOut = Field(
         description="خلاصهٔ سهم بیمهٔ تکمیلی و سهم نهایی بیمار (ریال)"
+    )
+    retrieval: RetrievalInfoOut = Field(
+        description="وضعیت دریافت نسخه از سامانهٔ تأمین اجتماعی"
     )
 
 
@@ -575,6 +594,16 @@ def _prescription_evaluation(session: Session,
         created_at=prescription.created_at,
         items=item_outs,
         supplementary_summary=summary,
+        retrieval=RetrievalInfoOut(
+            message=prescription.retrieval_message,
+            retrieved_at=prescription.retrieved_at,
+            patient_name=prescription.patient_name,
+            prescription_date=prescription.prescription_date,
+            doctor_name=prescription.doctor_name,
+            doctor_specialty=prescription.doctor_specialty,
+            upstream_status=prescription.upstream_status,
+            has_raw_response=bool(prescription.raw_response),
+        ),
     )
 
 
@@ -736,6 +765,56 @@ def evaluate_prescription(prescription_id: int, session: DbSession):
     prescription = session.get(Prescription, prescription_id)
     if prescription is None:
         raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
+    return _prescription_evaluation(session, prescription)
+
+
+@app.post(
+    "/api/v1/prescriptions/{prescription_id}/retrieve",
+    response_model=PrescriptionEvaluationOut,
+    summary="دریافت نسخه و اقلام آن از سامانهٔ تأمین اجتماعی",
+)
+def retrieve_prescription_from_tamin(prescription_id: int, session: DbSession):
+    prescription = session.get(Prescription, prescription_id)
+    if prescription is None:
+        raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
+
+    if prescription.status == "retrieved":
+        return _prescription_evaluation(session, prescription)
+
+    outcome = fetch_tamin_prescription(
+        prescription.national_code,
+        prescription.tracking_code,
+    )
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    prescription.retrieval_message = outcome.message
+    if outcome.raw_response is not None:
+        prescription.raw_response = outcome.raw_response
+
+    if outcome.status == "success":
+        prescription.status = "retrieved"
+        prescription.retrieved_at = now
+        prescription.patient_name = outcome.patient_name or "نامشخص"
+        prescription.prescription_date = outcome.prescription_date or "نامشخص"
+        prescription.doctor_name = outcome.doctor_name or "نامشخص"
+        prescription.doctor_specialty = outcome.doctor_specialty or "نامشخص"
+        prescription.upstream_status = outcome.upstream_status or "نامشخص"
+        for item in outcome.items:
+            session.add(PrescriptionItem(
+                prescription_id=prescription.id,
+                drug_code=item.drug_code or "نامشخص",
+                drug_name=item.drug_name or "نامشخص",
+                quantity=item.quantity,
+                is_electronic=item.is_electronic,
+                created_at=now,
+            ))
+    elif outcome.status == "awaiting_manual":
+        prescription.status = "awaiting_manual"
+    elif outcome.status == "needs_session":
+        prescription.status = "needs_session"
+    else:
+        prescription.status = "retrieval_failed"
+
+    session.commit()
     return _prescription_evaluation(session, prescription)
 
 

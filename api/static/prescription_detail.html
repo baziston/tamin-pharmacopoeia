@@ -178,6 +178,11 @@
   .summary-total .label { display: block; font-size: 13px; }
   .summary-total .value { display: block; font-size: 21px; font-weight: 800; }
   .summary-meta { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+  .retrieval-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .retrieval-message { margin: 0 0 10px; font-size: 14px; }
+  .retrieval-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .retrieval-meta { color: var(--muted); font-size: 13px; }
+  .result.warn { background: var(--warn-bg); color: var(--warn-fg); }
   @media (max-width: 720px) {
     .finance-grid { grid-template-columns: repeat(2, 1fr); }
   }
@@ -202,6 +207,14 @@
       <span>کد رهگیری: <strong id="tracking-code">—</strong></span>
       <a href="/prescriptions/new">ثبت نسخهٔ جدید</a>
       <a id="print-link" href="/prescriptions/new">چاپ خلاصهٔ نسخه</a>
+    </div>
+    <div class="retrieval-box">
+      <p id="retrieval-message" class="retrieval-message">برای دریافت اطلاعات نسخه از سامانهٔ تأمین، دکمهٔ زیر را بزنید.</p>
+      <div class="retrieval-actions">
+        <button type="button" id="retrieve-btn">دریافت نسخه از تأمین اجتماعی</button>
+        <span id="retrieval-meta" class="retrieval-meta"></span>
+      </div>
+      <div id="retrieval-result" class="result" role="status" aria-live="polite" hidden></div>
     </div>
   </section>
 
@@ -298,6 +311,17 @@
   var applyContractBtn = document.getElementById("apply-contract");
   var contractResult = document.getElementById("contract-result");
   var summaryBox = document.getElementById("summary-box");
+  var retrieveBtn = document.getElementById("retrieve-btn");
+  var retrievalMessage = document.getElementById("retrieval-message");
+  var retrievalMeta = document.getElementById("retrieval-meta");
+  var retrievalResult = document.getElementById("retrieval-result");
+  var PRES_STATUS_CLASS = {
+    pending_retrieval: "unknown",
+    awaiting_manual: "warn",
+    needs_session: "warn",
+    retrieval_failed: "bad",
+    retrieved: "ok"
+  };
   var currentContractId = null;
   var searchTimer = null;
   var searchSeq = 0;
@@ -558,15 +582,38 @@
     itemResult.textContent = text;
   }
 
+  function renderRetrieval(data) {
+    var info = data.retrieval || {};
+    retrievalMessage.textContent = info.message ||
+      "برای دریافت اطلاعات نسخه از سامانهٔ تأمین، دکمهٔ زیر را بزنید.";
+    if (data.status === "retrieved") {
+      retrieveBtn.hidden = true;
+      var parts = [];
+      if (info.patient_name) parts.push("بیمار: " + info.patient_name);
+      if (info.prescription_date) parts.push("تاریخ نسخه: " + info.prescription_date);
+      if (info.doctor_name) parts.push("پزشک: " + info.doctor_name);
+      if (info.doctor_specialty) parts.push("تخصص: " + info.doctor_specialty);
+      if (info.upstream_status) parts.push("وضعیت نسخه: " + info.upstream_status);
+      retrievalMeta.textContent = parts.join(" | ");
+    } else {
+      retrieveBtn.hidden = false;
+      retrieveBtn.textContent = data.status === "pending_retrieval"
+        ? "دریافت نسخه از تأمین اجتماعی"
+        : "تلاش دوباره برای دریافت";
+      retrievalMeta.textContent = "";
+    }
+  }
+
   function render(data) {
     document.getElementById("title").textContent =
       "نسخهٔ شمارهٔ " + data.prescription_id;
     var presStatus = document.getElementById("pres-status");
     presStatus.textContent = data.status_label || data.status;
-    presStatus.className = "badge unknown";
+    presStatus.className = "badge " + (PRES_STATUS_CLASS[data.status] || "unknown");
     document.getElementById("tracking-code").textContent = data.tracking_code || "—";
 
     renderSummary(data);
+    renderRetrieval(data);
 
     itemsBox.innerHTML = "";
     if (!data.items || data.items.length === 0) {
@@ -751,6 +798,39 @@
         showItemResult("error", "ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
       })
       .then(function () { submitBtn.disabled = false; });
+  });
+
+  retrieveBtn.addEventListener("click", function () {
+    retrievalResult.hidden = true;
+    retrieveBtn.disabled = true;
+
+    fetch("/api/v1/prescriptions/" + prescriptionId + "/retrieve", {
+      method: "POST"
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (res.ok) {
+            render(data);
+            var kind = data.status === "retrieved"
+              ? "ok" : (data.status === "retrieval_failed" ? "error" : "warn");
+            retrievalResult.hidden = false;
+            retrievalResult.className = "result " + kind;
+            retrievalResult.textContent = (data.retrieval && data.retrieval.message)
+              || "دریافت نسخه انجام شد.";
+          } else {
+            retrievalResult.hidden = false;
+            retrievalResult.className = "result error";
+            retrievalResult.textContent = typeof data.detail === "string"
+              ? data.detail : "دریافت نسخه ناموفق بود.";
+          }
+        });
+      })
+      .catch(function () {
+        retrievalResult.hidden = false;
+        retrievalResult.className = "result error";
+        retrievalResult.textContent = "ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.";
+      })
+      .then(function () { retrieveBtn.disabled = false; });
   });
 
   loadContracts();

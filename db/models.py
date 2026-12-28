@@ -147,6 +147,14 @@ class Prescription(Base):
                    name="fk_prescription_contract"),
         nullable=True,
     )
+    patient_name: Mapped[str | None] = mapped_column(String(200))
+    prescription_date: Mapped[str | None] = mapped_column(String(64))
+    doctor_name: Mapped[str | None] = mapped_column(String(200))
+    doctor_specialty: Mapped[str | None] = mapped_column(String(200))
+    upstream_status: Mapped[str | None] = mapped_column(String(128))
+    raw_response: Mapped[str | None] = mapped_column(Text)
+    retrieval_message: Mapped[str | None] = mapped_column(Text)
+    retrieved_at: Mapped[str | None] = mapped_column(String)
 
 
 class SupplementaryContract(Base):
@@ -178,6 +186,7 @@ class PrescriptionItem(Base):
         index=True,
     )
     drug_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    drug_name: Mapped[str | None] = mapped_column(String(500))
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 3))
     is_electronic: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[str] = mapped_column(String, nullable=False)

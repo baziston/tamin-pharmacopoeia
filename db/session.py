@@ -24,6 +24,26 @@ _SQLITE_ADDED_COLUMNS = {
     "prescription": {
         "supplementary_contract_id":
             "ALTER TABLE prescription ADD COLUMN supplementary_contract_id INTEGER",
+        "patient_name":
+            "ALTER TABLE prescription ADD COLUMN patient_name VARCHAR(200)",
+        "prescription_date":
+            "ALTER TABLE prescription ADD COLUMN prescription_date VARCHAR(64)",
+        "doctor_name":
+            "ALTER TABLE prescription ADD COLUMN doctor_name VARCHAR(200)",
+        "doctor_specialty":
+            "ALTER TABLE prescription ADD COLUMN doctor_specialty VARCHAR(200)",
+        "upstream_status":
+            "ALTER TABLE prescription ADD COLUMN upstream_status VARCHAR(128)",
+        "raw_response":
+            "ALTER TABLE prescription ADD COLUMN raw_response TEXT",
+        "retrieval_message":
+            "ALTER TABLE prescription ADD COLUMN retrieval_message TEXT",
+        "retrieved_at":
+            "ALTER TABLE prescription ADD COLUMN retrieved_at VARCHAR",
+    },
+    "prescription_item": {
+        "drug_name":
+            "ALTER TABLE prescription_item ADD COLUMN drug_name VARCHAR(500)",
     },
 }
 
