@@ -53,7 +53,8 @@ def test_normalize_node_converts_persian_and_arabic_digits():
         and "normalizeDigits" in n["parameters"]["jsCode"]
     )
     assert "0x06F0" in code and "0x06F9" in code
-    assert "0x0660" in code and "0x0669" in code
+    assert "0x0660" in code
+    assert "\\u0660" in code and "\\u0669" in code
     assert "national_code" in code and "tracking_code" in code
     assert "کد ملی" in code and "کد رهگیری نسخه" in code
     assert any(n["id"] == "normalize-input" for n in wf["nodes"])
