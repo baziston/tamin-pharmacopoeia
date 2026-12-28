@@ -61,6 +61,40 @@
   .badge.unknown { background: var(--unknown-bg); color: var(--unknown-fg); }
   form.item-form { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 12px; align-items: end; }
   .field { display: flex; flex-direction: column; gap: 6px; }
+  .field.full { grid-column: 1 / -1; }
+  .search-results {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+    overflow: hidden;
+  }
+  .search-results[hidden] { display: none; }
+  .search-message { padding: 10px 12px; color: var(--muted); font-size: 14px; margin: 0; }
+  .search-message.error { color: var(--bad-fg); background: var(--bad-bg); }
+  .search-result {
+    display: block;
+    width: 100%;
+    text-align: right;
+    background: #fff;
+    color: var(--text);
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    padding: 10px 12px;
+    white-space: normal;
+  }
+  .search-result:last-child { border-bottom: 0; }
+  .search-result:hover, .search-result:focus { background: #f0f7f5; }
+  .search-result .name { display: block; font-weight: 700; font-size: 14px; }
+  .search-result .meta-line { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .search-selected {
+    margin: 0;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+    font-size: 13px;
+  }
   label { font-size: 14px; font-weight: 600; }
   input, select {
     font: inherit;
@@ -189,6 +223,13 @@
   <section class="card">
     <h2>افزودن قلم دارویی برای بررسی</h2>
     <form id="item-form" class="item-form" novalidate>
+      <div class="field full">
+        <label for="drug_search">جست‌وجوی دارو با نام یا کد</label>
+        <input id="drug_search" type="text" autocomplete="off"
+               placeholder="بخشی از نام دارو یا کد را وارد کنید (مثلاً verapamil یا 01279)">
+        <div id="search-results" class="search-results" role="listbox" hidden></div>
+        <p id="selected-drug" class="search-selected" hidden></p>
+      </div>
       <div class="field">
         <label for="drug_code">کد دارو در فارماکوپه</label>
         <input id="drug_code" type="text" autocomplete="off" required placeholder="مثلاً 01279">
@@ -242,6 +283,9 @@
   );
   var itemsBox = document.getElementById("items");
   var form = document.getElementById("item-form");
+  var searchInput = document.getElementById("drug_search");
+  var searchResults = document.getElementById("search-results");
+  var selectedDrug = document.getElementById("selected-drug");
   var drugInput = document.getElementById("drug_code");
   var quantityInput = document.getElementById("quantity");
   var electronicSelect = document.getElementById("is_electronic");
@@ -252,6 +296,8 @@
   var contractResult = document.getElementById("contract-result");
   var summaryBox = document.getElementById("summary-box");
   var currentContractId = null;
+  var searchTimer = null;
+  var searchSeq = 0;
 
   function normalizeDigits(value) {
     var out = "";
@@ -285,6 +331,113 @@
       return String(value) + " ریال";
     }
   }
+
+  function hideSearchResults() {
+    searchResults.hidden = true;
+    searchResults.innerHTML = "";
+  }
+
+  function clearSearch() {
+    searchSeq++;
+    searchInput.value = "";
+    selectedDrug.hidden = true;
+    selectedDrug.textContent = "";
+    hideSearchResults();
+  }
+
+  function showSearchMessage(text, isError) {
+    searchResults.hidden = false;
+    searchResults.innerHTML = "";
+    searchResults.appendChild(make(
+      "p", "search-message" + (isError ? " error" : ""), text
+    ));
+  }
+
+  function renderSearchResults(items) {
+    if (!items.length) {
+      showSearchMessage("دارویی با این نام یا کد پیدا نشد.", false);
+      return;
+    }
+    searchResults.hidden = false;
+    searchResults.innerHTML = "";
+    items.slice(0, 8).forEach(function (drug) {
+      var row = make("button", "search-result");
+      row.type = "button";
+      row.setAttribute("role", "option");
+      row.appendChild(make("span", "name", drug.name));
+
+      var price = (drug.price_without_subsidy_rial === null
+        || drug.price_without_subsidy_rial === undefined)
+        ? "نامشخص"
+        : formatRial(drug.price_without_subsidy_rial);
+      row.appendChild(make("span", "meta-line",
+        "کد: " + drug.code +
+        " | وضعیت بیمه: " + (drug.insured || "نامشخص") +
+        " | قیمت بدون یارانه: " + price));
+
+      row.addEventListener("click", function () {
+        drugInput.value = drug.code;
+        selectedDrug.hidden = false;
+        selectedDrug.textContent = "داروی انتخاب‌شده: " + drug.name +
+          " (کد " + drug.code + ")";
+        hideSearchResults();
+        quantityInput.focus();
+      });
+      searchResults.appendChild(row);
+    });
+  }
+
+  function searchDrugs(query) {
+    var q = normalizeDigits(query).trim();
+    if (!q) {
+      hideSearchResults();
+      return;
+    }
+    var seq = ++searchSeq;
+    fetch("/api/v1/drugs?limit=8&q=" + encodeURIComponent(q))
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (seq !== searchSeq) return;
+          if (!res.ok) {
+            showSearchMessage("جست‌وجوی دارو ناموفق بود.", true);
+            return;
+          }
+          renderSearchResults(Array.isArray(data.items) ? data.items : []);
+        });
+      })
+      .catch(function () {
+        if (seq !== searchSeq) return;
+        showSearchMessage("ارتباط با سرور برای جست‌وجوی دارو برقرار نشد.", true);
+      });
+  }
+
+  searchInput.addEventListener("input", function () {
+    var value = searchInput.value;
+    var normalized = normalizeDigits(value);
+    if (normalized !== value) searchInput.value = normalized;
+    if (!normalized.trim()) {
+      searchSeq++;
+      hideSearchResults();
+      return;
+    }
+    if (searchTimer !== null) clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      searchDrugs(searchInput.value);
+    }, 250);
+  });
+
+  searchInput.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (searchTimer !== null) clearTimeout(searchTimer);
+      searchDrugs(searchInput.value);
+    }
+  });
+
+  drugInput.addEventListener("input", function () {
+    selectedDrug.hidden = true;
+    selectedDrug.textContent = "";
+  });
 
   function formatPercent(value) {
     if (value === null || value === undefined) return "—";
@@ -583,6 +736,7 @@
           if (res.ok) {
             showItemResult("ok", "قلم دارویی افزوده و با قوانین بررسی شد.");
             form.reset();
+            clearSearch();
             loadEvaluation();
           } else {
             showItemResult("error", typeof data.detail === "string"
