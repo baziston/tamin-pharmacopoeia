@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>رویدادهای امنیتی و ممیزی — فارماکوپهٔ تأمین اجتماعی</title>
+<style>
+  :root {
+    --bg: #f5f7f9;
+    --card: #ffffff;
+    --text: #1f2933;
+    --muted: #5f6b76;
+    --border: #d5dce3;
+    --primary: #0f6b5c;
+    --primary-hover: #0c574b;
+    --err-bg: #fdecea;
+    --err-fg: #8c1d18;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+    padding: 24px 16px 48px;
+    line-height: 1.8;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 22px;
+    box-shadow: 0 4px 18px rgba(31, 41, 51, 0.06);
+    margin-bottom: 20px;
+  }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  h1 { font-size: 21px; margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 14px; }
+  a { color: var(--primary); font-weight: 600; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0; }
+  form.filters { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr auto; gap: 12px; align-items: end; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  label { font-size: 14px; font-weight: 600; }
+  input, select {
+    font: inherit;
+    font-size: 15px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+    width: 100%;
+  }
+  input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+  button {
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    padding: 10px 18px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: var(--primary-hover); }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  .result { margin-top: 14px; padding: 10px 14px; border-radius: 10px; font-size: 14px; }
+  .result.error { background: var(--err-bg); color: var(--err-fg); }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: right; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  td.time, td.role, td.type { white-space: nowrap; }
+  td.empty { text-align: center; color: var(--muted); padding: 18px 8px; white-space: normal; }
+  .table-wrap .empty { text-align: center; color: var(--muted); padding: 18px 8px; }
+  .user-sub { display: block; color: var(--muted); font-size: 12px; direction: ltr; text-align: right; }
+  @media (max-width: 900px) {
+    form.filters { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 600px) {
+    form.filters { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section class="card">
+    <div class="head">
+      <h1>رویدادهای امنیتی و ممیزی</h1>
+      <a href="/prescriptions/new">بازگشت به ثبت نسخه</a>
+    </div>
+    <p class="hint">فقط برای نقش «مسئول فنی»؛ رمز عبور، کد ملی و اطلاعات محرمانه در رویدادها ثبت نمی‌شود.</p>
+  </section>
+
+  <section class="card">
+    <form id="audit-form" class="filters" novalidate>
+      <div class="field">
+        <label for="from">از تاریخ</label>
+        <input id="from" type="date">
+      </div>
+      <div class="field">
+        <label for="to">تا تاریخ</label>
+        <input id="to" type="date">
+      </div>
+      <div class="field">
+        <label for="username">کاربر</label>
+        <select id="username">
+          <option value="">همه کاربران</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="event_type">نوع رویداد</label>
+        <select id="event_type">
+          <option value="">همه رویدادها</option>
+          <option value="login_success">ورود موفق</option>
+          <option value="login_failed">ورود ناموفق</option>
+          <option value="logout">خروج</option>
+          <option value="user_created">ساخت کاربر</option>
+          <option value="user_updated">ویرایش کاربر</option>
+          <option value="contract_created">ساخت قرارداد</option>
+          <option value="contract_updated">ویرایش قرارداد</option>
+          <option value="prescription_retrieved">دریافت نسخه</option>
+          <option value="session_error">خطای نشست</option>
+        </select>
+      </div>
+      <button type="submit" id="submit-btn">نمایش</button>
+    </form>
+    <div id="audit-message" class="result error" role="status" aria-live="polite" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>فهرست رویدادها</h2>
+    <div id="audit-table" class="table-wrap"><p class="empty">در حال بارگذاری…</p></div>
+  </section>
+</div>
+
+<script src="/auth-bar.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var form = document.getElementById("audit-form");
+  var fromInput = document.getElementById("from");
+  var toInput = document.getElementById("to");
+  var usernameSelect = document.getElementById("username");
+  var eventTypeSelect = document.getElementById("event_type");
+  var submitBtn = document.getElementById("submit-btn");
+  var messageBox = document.getElementById("audit-message");
+  var tableBox = document.getElementById("audit-table");
+
+  function make(tag, className, text) {
+    var el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = text;
+    return el;
+  }
+
+  function formatDateTime(value) {
+    if (!value) return "—";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+    try { return date.toLocaleString("fa-IR"); }
+    catch (e) { return String(value); }
+  }
+
+  function showError(text) {
+    messageBox.hidden = false;
+    messageBox.className = "result error";
+    messageBox.textContent = text;
+  }
+
+  function loadUsers() {
+    fetch("/api/v1/users", { credentials: "same-origin" })
+      .then(function (res) {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then(function (users) {
+        if (!Array.isArray(users)) return;
+        users.forEach(function (user) {
+          var option = make("option", null,
+            (user.full_name || user.username) + " (" + user.username + ")");
+          option.value = user.username;
+          usernameSelect.appendChild(option);
+        });
+      })
+      .catch(function () { /* فیلتر کاربران اختیاری است */ });
+  }
+
+  function renderEvents(events) {
+    tableBox.innerHTML = "";
+    if (!events || !events.length) {
+      tableBox.appendChild(make("p", "empty", "رویدادی ثبت نشده است"));
+      return;
+    }
+
+    var table = make("table");
+    var thead = make("thead");
+    var headRow = make("tr");
+    ["زمان", "کاربر", "نقش", "نوع رویداد", "توضیح کوتاه"].forEach(function (title) {
+      headRow.appendChild(make("th", null, title));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    var tbody = make("tbody");
+    events.forEach(function (event) {
+      var row = make("tr");
+      row.appendChild(make("td", "time", formatDateTime(event.created_at)));
+
+      var userCell = make("td");
+      if (event.full_name) {
+        userCell.appendChild(make("span", null, event.full_name));
+        userCell.appendChild(make("span", "user-sub", event.username));
+      } else {
+        userCell.appendChild(make("span", null, event.username || "—"));
+      }
+      row.appendChild(userCell);
+
+      row.appendChild(make("td", "role", event.role_label || "—"));
+      row.appendChild(make("td", "type", event.event_label || event.event_type));
+      row.appendChild(make("td", null, event.description || "—"));
+      tbody.appendChild(row);
+    });
+    table.appendChild(tbody);
+    tableBox.appendChild(table);
+  }
+
+  function loadEvents() {
+    messageBox.hidden = true;
+    submitBtn.disabled = true;
+
+    var params = new URLSearchParams();
+    if (fromInput.value) params.set("from", fromInput.value);
+    if (toInput.value) params.set("to", toInput.value);
+    if (usernameSelect.value) params.set("username", usernameSelect.value);
+    if (eventTypeSelect.value) params.set("event_type", eventTypeSelect.value);
+    var query = params.toString();
+    var url = "/api/v1/audit" + (query ? "?" + query : "");
+
+    fetch(url, { credentials: "same-origin" })
+      .then(function (res) {
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return null;
+        }
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            showError(typeof data.detail === "string"
+              ? data.detail : "بارگذاری رویدادها ناموفق بود.");
+            return;
+          }
+          renderEvents(data.events || []);
+        });
+      })
+      .catch(function () {
+        showError("ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+      })
+      .then(function () { submitBtn.disabled = false; });
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    loadEvents();
+  });
+
+  loadUsers();
+  loadEvents();
+})();
+</script>
+</body>
+</html>

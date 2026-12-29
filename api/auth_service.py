@@ -151,6 +151,18 @@ def resolve_session(session: Session, token: str | None) -> AppUser | None:
     return user
 
 
+def session_user_for_log(session: Session, token: str | None) -> AppUser | None:
+    """کاربر متصل به توکن را حتی اگر نشست منقضی/باطل/غیرفعال باشد برمی‌گرداند."""
+    if not token:
+        return None
+    row = session.execute(
+        select(AppUser)
+        .join(UserSession, UserSession.user_id == AppUser.id)
+        .where(UserSession.token_hash == hash_token(token))
+    ).first()
+    return row[0] if row else None
+
+
 def revoke_session(session: Session, token: str | None) -> bool:
     if not token:
         return False

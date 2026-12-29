@@ -39,6 +39,11 @@
     reportsLink.textContent = "گزارش روزانه";
     actions.appendChild(reportsLink);
     if (user.role === "pharmacist") {
+      var auditLink = document.createElement("a");
+      auditLink.className = "tb-link";
+      auditLink.href = "/audit";
+      auditLink.textContent = "ممیزی";
+      actions.appendChild(auditLink);
       var usersLink = document.createElement("a");
       usersLink.className = "tb-link";
       usersLink.href = "/users";

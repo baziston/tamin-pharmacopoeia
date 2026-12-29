@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from db.models import (
     AppUser,
+    AuditEvent,
     CrawlRun,
     Drug,
     DrugSpecialty,
@@ -56,7 +57,7 @@ from rules.engine import (
 from rules.seed import ensure_default_rules
 from tamin_adapter.client import retrieve_prescription as fetch_tamin_prescription
 
-from . import auth_service
+from . import audit_service, auth_service
 from .validation import normalize_digits, validate_national_code
 
 PRESCRIPTION_FORM = Path(__file__).resolve().parent / "static" / "prescription_new.html"
@@ -69,6 +70,7 @@ LOGIN_PAGE = Path(__file__).resolve().parent / "static" / "login.html"
 AUTH_BAR_JS = Path(__file__).resolve().parent / "static" / "auth_bar.js"
 USERS_PAGE = Path(__file__).resolve().parent / "static" / "users.html"
 REPORTS_PAGE = Path(__file__).resolve().parent / "static" / "reports.html"
+AUDIT_PAGE = Path(__file__).resolve().parent / "static" / "audit.html"
 
 PRESCRIPTION_STATUS_LABELS = {
     "pending_retrieval": "در انتظار دریافت",
@@ -114,6 +116,8 @@ def _is_protected_path(path: str) -> bool:
         return True
     if path == "/api/v1/reports" or path.startswith("/api/v1/reports/"):
         return True
+    if path == "/api/v1/audit" or path.startswith("/api/v1/audit/"):
+        return True
     if path == "/prescriptions" or path.startswith("/prescriptions/"):
         return True
     if path == "/contracts" or path.startswith("/contracts/"):
@@ -122,12 +126,18 @@ def _is_protected_path(path: str) -> bool:
         return True
     if path == "/reports" or path.startswith("/reports/"):
         return True
+    if path == "/audit" or path.startswith("/audit/"):
+        return True
     return False
 
 
 def _is_pharmacist_only_path(path: str) -> bool:
-    return (path == "/users" or path.startswith("/users/")
-            or path == "/api/v1/users" or path.startswith("/api/v1/users/"))
+    return (
+        path == "/users" or path.startswith("/users/")
+        or path == "/api/v1/users" or path.startswith("/api/v1/users/")
+        or path == "/audit" or path.startswith("/audit/")
+        or path == "/api/v1/audit" or path.startswith("/api/v1/audit/")
+    )
 
 
 @app.middleware("http")
@@ -141,6 +151,17 @@ async def require_session(request: Request, call_next):
     if token:
         with session_factory()() as session:
             user = auth_service.resolve_session(session, token)
+            if user is None:
+                log_user = auth_service.session_user_for_log(session, token)
+                audit_service.record_event(
+                    session,
+                    "session_error",
+                    username=(log_user.username if log_user else "نامشخص"),
+                    full_name=(log_user.full_name if log_user else None),
+                    role=(log_user.role if log_user else None),
+                    description=f"نشست نامعتبر یا منقضی برای {request.method} {path}",
+                    commit=True,
+                )
 
     if user is None:
         if path.startswith("/api/"):
@@ -151,6 +172,16 @@ async def require_session(request: Request, call_next):
         return RedirectResponse(url="/login", status_code=303)
 
     if _is_pharmacist_only_path(path) and user.role != "pharmacist":
+        with session_factory()() as session:
+            audit_service.record_event(
+                session,
+                "session_error",
+                username=user.username,
+                full_name=user.full_name,
+                role=user.role,
+                description=f"دسترسی غیرمجاز به {request.method} {path}",
+                commit=True,
+            )
         if path.startswith("/api/"):
             return JSONResponse(
                 status_code=403,
@@ -497,6 +528,26 @@ class PrescriptionReportOut(BaseModel):
     status: str | None = Field(description="فیلتر وضعیت نسخه")
     summary: ReportSummaryOut = Field(description="کارت‌های خلاصهٔ گزارش")
     items: list[ReportPrescriptionRow] = Field(description="فهرست نسخه‌های گزارش")
+
+
+class AuditEventOut(BaseModel):
+    id: int = Field(description="شناسه رویداد")
+    created_at: str = Field(description="زمان رویداد (ISO-8601 UTC)")
+    username: str = Field(description="نام کاربری")
+    full_name: str | None = Field(description="نام کامل کاربر")
+    role: str | None = Field(description="نقش کاربر")
+    role_label: str = Field(description="نقش فارسی")
+    event_type: str = Field(description="نوع رویداد")
+    event_label: str = Field(description="نوع رویداد به فارسی")
+    description: str | None = Field(description="توضیح کوتاه رویداد")
+
+
+class AuditListOut(BaseModel):
+    from_date: str | None = Field(description="تاریخ شروع بازه (YYYY-MM-DD)")
+    to_date: str | None = Field(description="تاریخ پایان بازه (YYYY-MM-DD)")
+    username: str | None = Field(description="فیلتر نام کاربری")
+    event_type: str | None = Field(description="فیلتر نوع رویداد")
+    events: list[AuditEventOut] = Field(description="رویدادهای ممیزی")
 
 
 # --------------------------------------------------------------------------- #
@@ -846,6 +897,7 @@ def root():
         "قوانین": "/api/v1/rules",
         "قراردادهای بیمهٔ تکمیلی": "/contracts",
         "گزارش روزانه": "/reports",
+        "ممیزی": "/audit",
     }
 
 
@@ -857,6 +909,17 @@ def _user_out(user) -> UserOut:
         role=user.role,
         role_label=auth_service.role_label(user.role),
     )
+
+
+def _actor_kwargs(request: Request) -> dict:
+    user = getattr(request.state, "user", None)
+    if user is None:
+        return {}
+    return {
+        "username": user.username,
+        "full_name": user.full_name,
+        "role": user.role,
+    }
 
 
 @app.get("/login", response_class=HTMLResponse, summary="صفحهٔ ورود کاربران")
@@ -885,11 +948,27 @@ def login(
     user = auth_service.authenticate_user(session, payload.username,
                                           payload.password)
     if user is None:
+        audit_service.record_event(
+            session,
+            "login_failed",
+            username=(payload.username or "").strip() or None,
+            description="تلاش ناموفق برای ورود به سامانه",
+            commit=True,
+        )
         raise HTTPException(status_code=401,
                             detail="نام کاربری یا رمز عبور نادرست است.")
 
     ttl = auth_service.session_ttl_seconds()
     token, _expires_at = auth_service.create_session(session, user, ttl)
+    audit_service.record_event(
+        session,
+        "login_success",
+        username=user.username,
+        full_name=user.full_name,
+        role=user.role,
+        description="ورود موفق به سامانه",
+        commit=True,
+    )
     secure = (os.environ.get("TAMIN_COOKIE_SECURE", "").strip().lower()
               in {"1", "true", "yes", "on"}
               or request.url.scheme == "https")
@@ -908,8 +987,19 @@ def login(
 @app.post("/api/v1/auth/logout", summary="خروج و ابطال نشست")
 def logout(request: Request, response: Response, session: DbSession):
     token = request.cookies.get(auth_service.COOKIE_NAME)
+    user = auth_service.resolve_session(session, token) if token else None
     if token:
         auth_service.revoke_session(session, token)
+    if user is not None:
+        audit_service.record_event(
+            session,
+            "logout",
+            username=user.username,
+            full_name=user.full_name,
+            role=user.role,
+            description="خروج از حساب کاربری",
+            commit=True,
+        )
     response.delete_cookie(
         key=auth_service.COOKIE_NAME,
         path="/",
@@ -1019,7 +1109,7 @@ def list_users(session: DbSession):
     status_code=201,
     summary="افزودن کاربر جدید (فقط مسئول فنی)",
 )
-def create_user(payload: UserCreateIn, session: DbSession):
+def create_user(payload: UserCreateIn, request: Request, session: DbSession):
     full_name = _clean_full_name(payload.full_name)
     username = _clean_username(payload.username)
     role = _clean_role(payload.role)
@@ -1041,6 +1131,12 @@ def create_user(payload: UserCreateIn, session: DbSession):
         last_login_at=None,
     )
     session.add(user)
+    audit_service.record_event(
+        session,
+        "user_created",
+        description=f"کاربر «{username}» با نقش {auth_service.role_label(role)} ساخته شد",
+        **_actor_kwargs(request),
+    )
     try:
         session.commit()
     except IntegrityError:
@@ -1056,7 +1152,8 @@ def create_user(payload: UserCreateIn, session: DbSession):
     response_model=UserAdminOut,
     summary="ویرایش کاربر، نقش، وضعیت فعال و رمز عبور (فقط مسئول فنی)",
 )
-def update_user(user_id: int, payload: UserUpdateIn, session: DbSession):
+def update_user(user_id: int, payload: UserUpdateIn, request: Request,
+                session: DbSession):
     user = session.get(AppUser, user_id)
     if user is None:
         raise HTTPException(status_code=404,
@@ -1066,11 +1163,30 @@ def update_user(user_id: int, payload: UserUpdateIn, session: DbSession):
     role = _clean_role(payload.role)
     new_password = _clean_password(payload.password, required=False)
 
+    changes: list[str] = []
+    if user.full_name != full_name:
+        changes.append("نام کامل")
+    if user.role != role:
+        changes.append("نقش")
+    if bool(user.is_active) != bool(payload.is_active):
+        changes.append("وضعیت فعال")
+    if new_password is not None:
+        changes.append("رمز عبور")
+
     user.full_name = full_name
     user.role = role
     user.is_active = bool(payload.is_active)
     if new_password is not None:
         user.password_hash = auth_service.hash_password(new_password)
+    description = f"کاربر «{user.username}» ویرایش شد"
+    if changes:
+        description += " (" + "، ".join(changes) + ")"
+    audit_service.record_event(
+        session,
+        "user_updated",
+        description=description,
+        **_actor_kwargs(request),
+    )
     session.commit()
     session.refresh(user)
     return _admin_user_out(user)
@@ -1274,7 +1390,8 @@ def evaluate_prescription(prescription_id: int, session: DbSession):
     response_model=PrescriptionEvaluationOut,
     summary="دریافت نسخه و اقلام آن از سامانهٔ تأمین اجتماعی",
 )
-def retrieve_prescription_from_tamin(prescription_id: int, session: DbSession):
+def retrieve_prescription_from_tamin(prescription_id: int, request: Request,
+                                     session: DbSession):
     prescription = session.get(Prescription, prescription_id)
     if prescription is None:
         raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
@@ -1315,6 +1432,18 @@ def retrieve_prescription_from_tamin(prescription_id: int, session: DbSession):
     else:
         prescription.status = "retrieval_failed"
 
+    outcome_label = {
+        "success": "دریافت‌شده",
+        "awaiting_manual": "منتظر ورود دستی",
+        "needs_session": "نیازمند نشست معتبر",
+        "failed": "خطای دریافت",
+    }.get(outcome.status, "ثبت وضعیت")
+    audit_service.record_event(
+        session,
+        "prescription_retrieved",
+        description=f"دریافت نسخه شماره {prescription_id}: {outcome_label}",
+        **_actor_kwargs(request),
+    )
     session.commit()
     return _prescription_evaluation(session, prescription)
 
@@ -1365,6 +1494,7 @@ def list_supplementary_contracts(session: DbSession):
 )
 def create_supplementary_contract(
     payload: SupplementaryContractIn,
+    request: Request,
     session: DbSession,
 ):
     name, insurer, cap, franchise, codes = _normalize_contract_payload(payload)
@@ -1379,6 +1509,12 @@ def create_supplementary_contract(
         updated_at=now,
     )
     session.add(contract)
+    audit_service.record_event(
+        session,
+        "contract_created",
+        description=f"قرارداد بیمهٔ تکمیلی «{name}» ثبت شد",
+        **_actor_kwargs(request),
+    )
     session.commit()
     session.refresh(contract)
     return _contract_out(contract)
@@ -1392,6 +1528,7 @@ def create_supplementary_contract(
 def update_supplementary_contract(
     contract_id: int,
     payload: SupplementaryContractIn,
+    request: Request,
     session: DbSession,
 ):
     contract = session.get(SupplementaryContract, contract_id)
@@ -1408,6 +1545,12 @@ def update_supplementary_contract(
     contract.franchise_percent = franchise
     contract.excluded_drug_codes = json.dumps(codes, ensure_ascii=False)
     contract.updated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    audit_service.record_event(
+        session,
+        "contract_updated",
+        description=f"قرارداد بیمهٔ تکمیلی «{name}» ویرایش شد",
+        **_actor_kwargs(request),
+    )
     session.commit()
     session.refresh(contract)
     return _contract_out(contract)
@@ -1639,4 +1782,95 @@ def prescriptions_report(
         status=status_filter,
         summary=summary,
         items=rows,
+    )
+
+
+@app.get(
+    "/audit",
+    response_class=HTMLResponse,
+    summary="صفحهٔ رویدادهای امنیتی و ممیزی (مسئول فنی)",
+)
+def audit_page():
+    return HTMLResponse(AUDIT_PAGE.read_text(encoding="utf-8"))
+
+
+@app.get(
+    "/api/v1/audit",
+    response_model=AuditListOut,
+    summary="فهرست رویدادهای امنیتی و ممیزی (فقط مسئول فنی)",
+)
+def list_audit_events(
+    session: DbSession,
+    date_from: Annotated[
+        str | None,
+        Query(alias="from", description="از تاریخ (YYYY-MM-DD)"),
+    ] = None,
+    date_to: Annotated[
+        str | None,
+        Query(alias="to", description="تا تاریخ (YYYY-MM-DD)"),
+    ] = None,
+    username: Annotated[
+        str | None,
+        Query(description="فیلتر نام کاربری"),
+    ] = None,
+    event_type: Annotated[
+        str | None,
+        Query(description="فیلتر نوع رویداد"),
+    ] = None,
+):
+    from_date = _parse_report_date(date_from, "تاریخ شروع")
+    to_date = _parse_report_date(date_to, "تاریخ پایان")
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(
+            status_code=422,
+            detail="تاریخ شروع نباید بعد از تاریخ پایان باشد.",
+        )
+
+    username_filter = (username or "").strip() or None
+    event_filter = (event_type or "").strip() or None
+    if (event_filter is not None
+            and event_filter not in audit_service.AUDIT_EVENT_TYPES):
+        raise HTTPException(status_code=422,
+                            detail="نوع رویداد انتخاب‌شده معتبر نیست.")
+
+    conditions = []
+    if from_date:
+        conditions.append(AuditEvent.created_at >= f"{from_date}T00:00:00")
+    if to_date:
+        next_day = (date.fromisoformat(to_date) + timedelta(days=1)).isoformat()
+        conditions.append(AuditEvent.created_at < f"{next_day}T00:00:00")
+    if username_filter is not None:
+        conditions.append(AuditEvent.username == username_filter)
+    if event_filter is not None:
+        conditions.append(AuditEvent.event_type == event_filter)
+
+    statement = select(AuditEvent)
+    if conditions:
+        statement = statement.where(*conditions)
+    statement = statement.order_by(AuditEvent.created_at.desc(),
+                                   AuditEvent.id.desc())
+    rows = list(session.scalars(statement).all())
+
+    events = [
+        AuditEventOut(
+            id=row.id,
+            created_at=row.created_at,
+            username=row.username,
+            full_name=row.user_full_name,
+            role=row.user_role,
+            role_label=(auth_service.role_label(row.user_role)
+                        if row.user_role else "—"),
+            event_type=row.event_type,
+            event_label=audit_service.AUDIT_EVENT_TYPES.get(
+                row.event_type, row.event_type),
+            description=row.description,
+        )
+        for row in rows
+    ]
+    return AuditListOut(
+        from_date=from_date,
+        to_date=to_date,
+        username=username_filter,
+        event_type=event_filter,
+        events=events,
     )

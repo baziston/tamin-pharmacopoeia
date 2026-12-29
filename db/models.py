@@ -263,3 +263,17 @@ class UserSession(Base):
     created_at: Mapped[str] = mapped_column(String, nullable=False)
     expires_at: Mapped[str] = mapped_column(String, nullable=False)
     revoked_at: Mapped[str | None] = mapped_column(String)
+
+
+class AuditEvent(Base):
+    """رویداد امنیتی و ممیزی؛ بدون رمز، کد ملی یا محتوای محرمانه."""
+
+    __tablename__ = "audit_event"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(100), nullable=False)
+    user_full_name: Mapped[str | None] = mapped_column(String(200))
+    user_role: Mapped[str | None] = mapped_column(String(32))
+    description: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(String, nullable=False, index=True)
