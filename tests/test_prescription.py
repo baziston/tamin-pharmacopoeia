@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+from auth_utils import authenticate  # noqa: E402
 
 from api.main import app  # noqa: E402
 from api.validation import normalize_digits, validate_national_code  # noqa: E402
@@ -57,7 +59,8 @@ def test_invalid_national_codes(bad, part):
 def client(tmp_path, monkeypatch):
     db = tmp_path / "intake.db"
     monkeypatch.setenv("TAMIN_DB", str(db))
-    return TestClient(app), db
+    c = authenticate(TestClient(app), monkeypatch)
+    return c, db
 
 
 def test_form_page_is_persian_rtl(client):

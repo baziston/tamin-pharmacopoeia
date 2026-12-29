@@ -9,13 +9,20 @@
 from __future__ import annotations
 
 import json
+import os
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
@@ -30,7 +37,7 @@ from db.models import (
     Specialty,
     SupplementaryContract,
 )
-from db.session import get_session
+from db.session import get_session, session_factory
 from finance.base_insurance import calculate_base_insurance
 from finance.supplementary import (
     calculate_supplementary,
@@ -46,6 +53,7 @@ from rules.engine import (
 from rules.seed import ensure_default_rules
 from tamin_adapter.client import retrieve_prescription as fetch_tamin_prescription
 
+from . import auth_service
 from .validation import normalize_digits, validate_national_code
 
 PRESCRIPTION_FORM = Path(__file__).resolve().parent / "static" / "prescription_new.html"
@@ -54,6 +62,8 @@ PRESCRIPTION_DETAIL = (Path(__file__).resolve().parent / "static"
 PRESCRIPTION_PRINT = (Path(__file__).resolve().parent / "static"
                       / "prescription_print.html")
 CONTRACTS_PAGE = Path(__file__).resolve().parent / "static" / "contracts.html"
+LOGIN_PAGE = Path(__file__).resolve().parent / "static" / "login.html"
+AUTH_BAR_JS = Path(__file__).resolve().parent / "static" / "auth_bar.js"
 
 PRESCRIPTION_STATUS_LABELS = {
     "pending_retrieval": "در انتظار دریافت",
@@ -71,6 +81,13 @@ def _norm(text: str) -> str:
     return (text or "").translate(_FA_TRANS).strip()
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    with session_factory()() as session:
+        auth_service.ensure_initial_admin(session)
+    yield
+
+
 app = FastAPI(
     title="فارماکوپهٔ تأمین اجتماعی — API",
     description=(
@@ -78,7 +95,45 @@ app = FastAPI(
         "همهٔ مبلغ‌ها به **ریال** است."
     ),
     version="1.0.0",
+    lifespan=_lifespan,
 )
+
+
+def _is_protected_path(path: str) -> bool:
+    if path == "/api/v1/prescriptions" or path.startswith("/api/v1/prescriptions/"):
+        return True
+    if (path == "/api/v1/supplementary-contracts"
+            or path.startswith("/api/v1/supplementary-contracts/")):
+        return True
+    if path == "/prescriptions" or path.startswith("/prescriptions/"):
+        return True
+    if path == "/contracts" or path.startswith("/contracts/"):
+        return True
+    return False
+
+
+@app.middleware("http")
+async def require_session(request: Request, call_next):
+    path = request.url.path
+    if not _is_protected_path(path):
+        return await call_next(request)
+
+    token = request.cookies.get(auth_service.COOKIE_NAME)
+    user = None
+    if token:
+        with session_factory()() as session:
+            user = auth_service.resolve_session(session, token)
+
+    if user is None:
+        if path.startswith("/api/"):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "برای دسترسی به این بخش باید وارد شوید."},
+            )
+        return RedirectResponse(url="/login", status_code=303)
+
+    request.state.user = user
+    return await call_next(request)
 
 DbSession = Annotated[Session, Depends(get_session)]
 
@@ -90,6 +145,24 @@ def _bool(value):
 # --------------------------------------------------------------------------- #
 # مدل‌های پاسخ
 # --------------------------------------------------------------------------- #
+class LoginRequest(BaseModel):
+    username: str = Field(description="نام کاربری")
+    password: str = Field(description="رمز عبور")
+
+
+class UserOut(BaseModel):
+    id: int = Field(description="شناسه کاربر")
+    username: str = Field(description="نام کاربری")
+    full_name: str = Field(description="نام کامل")
+    role: str = Field(description="نقش: pharmacist یا operator")
+    role_label: str = Field(description="نقش فارسی: مسئول فنی / اپراتور")
+
+
+class LoginOut(BaseModel):
+    user: UserOut
+    message: str = Field(description="پیام نتیجهٔ ورود")
+
+
 class DrugOut(BaseModel):
     code: str = Field(description="کد دارو")
     name: str = Field(description="نام دارو (ژنریک + شکل دارویی)")
@@ -615,6 +688,7 @@ def root():
     return {
         "سرویس": "فارماکوپهٔ تأمین اجتماعی",
         "مستندات": "/docs",
+        "ورود": "/login",
         "جست‌وجوی دارو": "/api/v1/drugs?q=verapamil",
         "آخرین اجرا": "/api/v1/runs/latest",
         "فرم ثبت نسخه": "/prescriptions/new",
@@ -622,6 +696,90 @@ def root():
         "قوانین": "/api/v1/rules",
         "قراردادهای بیمهٔ تکمیلی": "/contracts",
     }
+
+
+def _user_out(user) -> UserOut:
+    return UserOut(
+        id=user.id,
+        username=user.username,
+        full_name=user.full_name,
+        role=user.role,
+        role_label=auth_service.role_label(user.role),
+    )
+
+
+@app.get("/login", response_class=HTMLResponse, summary="صفحهٔ ورود کاربران")
+def login_page():
+    return HTMLResponse(LOGIN_PAGE.read_text(encoding="utf-8"))
+
+
+@app.get("/auth-bar.js", summary="اسکریپت نوار کاربر در صفحه‌های داخلی")
+def auth_bar_script():
+    return Response(content=AUTH_BAR_JS.read_text(encoding="utf-8"),
+                    media_type="application/javascript")
+
+
+@app.post(
+    "/api/v1/auth/login",
+    response_model=LoginOut,
+    summary="ورود با نام کاربری و رمز عبور",
+)
+def login(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    session: DbSession,
+):
+    auth_service.ensure_initial_admin(session)
+    user = auth_service.authenticate_user(session, payload.username,
+                                          payload.password)
+    if user is None:
+        raise HTTPException(status_code=401,
+                            detail="نام کاربری یا رمز عبور نادرست است.")
+
+    ttl = auth_service.session_ttl_seconds()
+    token, _expires_at = auth_service.create_session(session, user, ttl)
+    secure = (os.environ.get("TAMIN_COOKIE_SECURE", "").strip().lower()
+              in {"1", "true", "yes", "on"}
+              or request.url.scheme == "https")
+    response.set_cookie(
+        key=auth_service.COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        max_age=ttl,
+        path="/",
+    )
+    return LoginOut(user=_user_out(user), message="ورود موفقیت‌آمیز بود.")
+
+
+@app.post("/api/v1/auth/logout", summary="خروج و ابطال نشست")
+def logout(request: Request, response: Response, session: DbSession):
+    token = request.cookies.get(auth_service.COOKIE_NAME)
+    if token:
+        auth_service.revoke_session(session, token)
+    response.delete_cookie(
+        key=auth_service.COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+    )
+    return {"message": "از حساب خارج شدید."}
+
+
+@app.get(
+    "/api/v1/auth/me",
+    response_model=UserOut,
+    summary="اطلاعات کاربر واردشده",
+)
+def me(request: Request, session: DbSession):
+    token = request.cookies.get(auth_service.COOKIE_NAME)
+    user = auth_service.resolve_session(session, token)
+    if user is None:
+        raise HTTPException(status_code=401,
+                            detail="برای دسترسی به این بخش باید وارد شوید.")
+    return _user_out(user)
 
 
 @app.get(

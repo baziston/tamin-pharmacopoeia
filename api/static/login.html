@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ورود به سامانه — فارماکوپهٔ تأمین اجتماعی</title>
+<style>
+  :root {
+    --bg: #f5f7f9;
+    --card: #ffffff;
+    --text: #1f2933;
+    --muted: #5f6b76;
+    --border: #d5dce3;
+    --primary: #0f6b5c;
+    --primary-hover: #0c574b;
+    --err-bg: #fdecea;
+    --err-fg: #8c1d18;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+    padding: 24px;
+  }
+  main.card {
+    width: 100%;
+    max-width: 420px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 28px 26px 24px;
+    box-shadow: 0 6px 24px rgba(31, 41, 51, 0.08);
+  }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .subtitle { color: var(--muted); font-size: 14px; margin: 0 0 22px; }
+  label { display: block; font-size: 15px; margin: 0 0 6px; font-weight: 600; }
+  input {
+    width: 100%;
+    font: inherit;
+    font-size: 16px;
+    padding: 12px 14px;
+    margin-bottom: 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+  }
+  input[type="password"], #username { direction: ltr; text-align: right; }
+  input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+  button {
+    width: 100%;
+    font: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    padding: 12px 16px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--primary-hover); }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  .error {
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 14px;
+    line-height: 1.8;
+  }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>ورود به سامانه</h1>
+  <p class="subtitle">فارماکوپهٔ تأمین اجتماعی — لطفاً نام کاربری و رمز عبور خود را وارد کنید.</p>
+  <div id="login-error" class="error" role="alert" hidden></div>
+  <form id="login-form" novalidate>
+    <label for="username">نام کاربری</label>
+    <input id="username" name="username" type="text" autocomplete="username"
+           required autofocus>
+    <label for="password">رمز عبور</label>
+    <input id="password" name="password" type="password"
+           autocomplete="current-password" required>
+    <button type="submit" id="login-btn">ورود</button>
+  </form>
+</main>
+<script>
+(function () {
+  "use strict";
+
+  var form = document.getElementById("login-form");
+  var username = document.getElementById("username");
+  var password = document.getElementById("password");
+  var button = document.getElementById("login-btn");
+  var errorBox = document.getElementById("login-error");
+
+  function showError(text) {
+    errorBox.hidden = false;
+    errorBox.textContent = text;
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    errorBox.hidden = true;
+
+    var user = username.value.trim();
+    var pass = password.value;
+    if (!user) { showError("نام کاربری را وارد کنید."); username.focus(); return; }
+    if (!pass) { showError("رمز عبور را وارد کنید."); password.focus(); return; }
+
+    button.disabled = true;
+    fetch("/api/v1/auth/login", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: user, password: pass })
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (res.ok) {
+            window.location.href = "/prescriptions/new";
+          } else {
+            showError(typeof data.detail === "string"
+              ? data.detail : "نام کاربری یا رمز عبور نادرست است.");
+            button.disabled = false;
+          }
+        });
+      })
+      .catch(function () {
+        showError("ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+        button.disabled = false;
+      });
+  });
+})();
+</script>
+</body>
+</html>

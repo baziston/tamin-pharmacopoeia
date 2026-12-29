@@ -141,6 +141,10 @@ uvicorn api.main:app --reload
 | مسیر | کار |
 |---|---|
 | `GET /` | راهنمای کوتاه و لینک `/docs` |
+| `GET /login` | صفحهٔ ورود کاربران (فارسی و راست‌به‌چپ) |
+| `POST /api/v1/auth/login` | ورود با نام کاربری و رمز عبور و دریافت کوکی نشست |
+| `POST /api/v1/auth/logout` | خروج و ابطال نشست |
+| `GET /api/v1/auth/me` | اطلاعات کاربر واردشده |
 | `GET /api/v1/drugs?q=...&limit=50&offset=0` | جست‌وجوی دارو با نام یا کد (ارقام فارسی هم پذیرفته می‌شود) |
 | `GET /api/v1/drugs/{code}` | جزئیات یک دارو + تخصص‌های مرتبط و نامرتبط |
 | `GET /api/v1/runs/latest` | خلاصهٔ آخرین اجرای استخراج و کیفیت داده |
@@ -157,6 +161,31 @@ uvicorn api.main:app --reload
 | `GET /api/v1/supplementary-contracts` | فهرست قراردادهای بیمهٔ تکمیلی |
 | `POST /api/v1/supplementary-contracts` | ثبت قرارداد بیمهٔ تکمیلی (نام، بیمه‌گر/TPA، سقف تعهد، فرانشیز، کدهای مستثنا) |
 | `PUT /api/v1/supplementary-contracts/{id}` | ویرایش قرارداد بیمهٔ تکمیلی |
+
+**ورود کاربران و نشست امن:** جدول‌های `app_user` و `user_session` (مهاجرت
+`alembic/versions/0006_users_sessions.py`) برای احراز هویت استفاده می‌شوند. رمزها با
+`PBKDF2-HMAC-SHA256` و نمک تصادفی هش می‌شوند و توکن خام نشست فقط در کوکی
+`HttpOnly` با `SameSite=Lax` و انقضا قرار می‌گیرد؛ در پایگاه داده هش SHA-256 توکن
+ذخیره می‌شود. با `POST /api/v1/auth/logout` نشست در جدول `user_session` باطل
+(`revoked_at`) و کوکی حذف می‌شود.
+
+- صفحهٔ `/login` و APIهای `/api/v1/auth/*` عمومی‌اند؛ صفحه‌های
+  `/prescriptions*` و `/contracts` بدون نشست به `/login` هدایت می‌شوند و
+  `/api/v1/prescriptions*` و `/api/v1/supplementary-contracts*` بدون نشست خطای
+  `۴۰۱` برمی‌گردانند.
+- حساب مدیر اولیه هنگام راه‌اندازی از متغیرهای `TAMIN_ADMIN_USERNAME` و
+  `TAMIN_ADMIN_PASSWORD` (و اختیاری `TAMIN_ADMIN_FULL_NAME`) ساخته می‌شود؛ نقش او
+  «مسئول فنی» (`pharmacist`) است. اگر بعداً رمز مدیر را تغییر دادید، این متغیرها
+  حساب موجود را بازنویسی نمی‌کنند. رمز را در مخزن یا چت قرار ندهید.
+- مدت نشست با `TAMIN_SESSION_TTL_HOURS` (پیش‌فرض ۱۲ ساعت) تنظیم می‌شود. در HTTPS
+  کوکی به‌صورت خودکار `Secure` می‌شود؛ پشت پروکسی معکوس می‌توانید
+  `TAMIN_COOKIE_SECURE=1` بگذارید.
+- نقش‌ها: `pharmacist` («مسئول فنی») و `operator` («اپراتور»). اسکریپت
+  `/auth-bar.js` در نوار بالای صفحه‌های داخلی نام کاربر، نقش و دکمهٔ خروج را نشان
+  می‌دهد.
+- اگر سرویس بیرونی (مثل Workflow n8n) APIهای نسخه را صدا می‌زند، ابتدا با
+  `POST /api/v1/auth/login` وارد شود و کوکی `tamin_session` را در درخواست‌های بعدی
+  بفرستد.
 
 **ثبت نسخه:** فرم در مرورگر به `/prescriptions/new` است؛ ارقام فارسی/عربی در
 مرورگر و دوباره در سرور به لاتین تبدیل می‌شوند. کد ملی باید ۱۰ رقم و دارای رقم

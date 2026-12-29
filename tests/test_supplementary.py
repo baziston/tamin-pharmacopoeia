@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+from auth_utils import authenticate  # noqa: E402
 
 from api.main import app  # noqa: E402
 from db.models import Base, Drug  # noqa: E402
@@ -175,7 +177,7 @@ def client(tmp_path, monkeypatch):
     db = tmp_path / "supplementary.db"
     _make_db(db)
     monkeypatch.setenv("TAMIN_DB", str(db))
-    return TestClient(app)
+    return authenticate(TestClient(app), monkeypatch)
 
 
 def _new_prescription(c):
