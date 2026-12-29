@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -73,6 +74,22 @@ def restore_sqlite(backup_path: str | Path, target_path: str | Path,
     )
 
 
+def _only_pg_version_skew(stderr: str) -> bool:
+    """تحمل خطای شناخته‌شدهٔ SET transaction_timeout بین pg_dump جدید و سرور قدیمی‌تر."""
+    lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
+    if not lines:
+        return False
+    for line in lines:
+        if 'unrecognized configuration parameter "transaction_timeout"' in line:
+            continue
+        if line == "Command was: SET transaction_timeout = 0;":
+            continue
+        if re.fullmatch(r"pg_restore: warning: errors ignored on restore: \d+", line):
+            continue
+        return False
+    return True
+
+
 def restore_postgres(backup_path: str | Path, database_url: str,
                      checksum: str | None = None,
                      runner: Callable[..., Any] | None = None) -> RestoreResult:
@@ -105,11 +122,13 @@ def restore_postgres(backup_path: str | Path, database_url: str,
     except OSError as exc:
         raise BackupError(f"اجرای pg_restore ناموفق بود: {exc}") from None
     if getattr(result, "returncode", 1) != 0:
+        raw_stderr = getattr(result, "stderr", "") or ""
         detail = _scrub_secrets(
-            (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "").strip(),
+            (raw_stderr or getattr(result, "stdout", "") or "").strip(),
             parsed,
         )[:1000]
-        raise BackupError(f"pg_restore ناموفق بود: {detail or 'خطای نامشخص'}")
+        if not _only_pg_version_skew(raw_stderr):
+            raise BackupError(f"pg_restore ناموفق بود: {detail or 'خطای نامشخص'}")
 
     tables = read_sqlalchemy_tables(database_url, require_expected=True)
     clean_target = parsed.render_as_string(hide_password=True)
