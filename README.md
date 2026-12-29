@@ -373,6 +373,72 @@ python -m db.transfer --source data/tamin.db      # انتقال + بررسی ب
 می‌کند، دنبالهٔ `run_id` را در PostgreSQL جلو می‌برد و در پایان همهٔ ردیف‌های
 شش جدول را ردیف‌به‌ردیف با SQLite مقایسه می‌کند؛ هر اختلافی با خطا متوقف می‌شود.
 
+**پشتیبان‌گیری و بازیابی پایگاه داده:** ابزارها در `db/backup.py` و
+`db/restore.py` هستند و پشتیبان‌ها را در `data/backups/` (قابل‌تغییر با
+`--output-dir`) با نام زمان‌دار `backup-YYYYMMDD-HHMMSS.db` (یا `.dump` برای
+PostgreSQL) می‌سازند. برای هر پشتیبان یک فایل `‎.sha256` نوشته می‌شود و هنگام
+بازیابی پیش از هر تغییری بررسی می‌شود. سیاست نگهداری با `--keep` (پیش‌فرض ۱۴
+پشتیبان آخر) اعمال می‌شود و پشتیبان‌ها و فایل‌های checksum قدیمی‌تر حذف می‌شوند.
+پشتیبان‌ها ممکن است اطلاعات بیمار داشته باشند؛ پوشهٔ `data/backups/` در
+`.gitignore` است و آن را در جای امن و با دسترسی محدود نگه دارید. رمز پایگاه داده
+در اسکریپت، آرگومان‌ها یا نام فایل نوشته نمی‌شود؛ از متغیر محیطی استفاده کنید.
+
+- **SQLite از ویندوز/PowerShell (توصیه‌شده):** پیش از بازیابی سرویس API را متوقف
+  کنید. اسکریپت از `sqlite3.Connection.backup` استفاده می‌کند که کپی سازگار حتی
+  با WAL می‌دهد، فایل مقصد را fsync و بررسی سلامت می‌کند و سپس به نام نهایی
+  منتقل می‌کند.
+
+```powershell
+# پشتیبان از پایگاه پیش‌فرض data\tamin.db (یا مسیر TAMIN_DB)
+python -m db.backup --output-dir data\backups --keep 14
+
+# پشتیبان از یک فایل مشخص
+python -m db.backup --source data\tamin.db --output-dir data\backups --keep 7
+
+# بازیابی (پس از توقف API) — checksum، سلامت جدول‌ها و شمارش ردیف‌ها بررسی می‌شود
+python -m db.restore data\backups\backup-YYYYMMDD-HHMMSS.db --target data\tamin.db
+```
+
+- **SQLite داخل Docker (سرویس api):**
+
+```powershell
+docker compose exec api python -m db.backup --source /app/data/tamin.db --output-dir /app/data/backups --keep 14
+docker compose stop api
+docker compose run --rm --no-deps api python -m db.restore /app/data/backups/backup-YYYYMMDD-HHMMSS.db --target /app/data/tamin.db
+docker compose start api
+```
+
+- **PostgreSQL با `pg_dump`/`pg_restore` (وقتی PostgreSQL Client نصب است):**
+  رمز را در متغیر محیطی `PGPASSWORD` (یا فایل `pgpass`) بگذارید و آن را در URL
+  تکرار نکنید؛ اسکریپت مشخصات اتصال را از `DATABASE_URL` می‌خواند و به‌صورت
+  `PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE` به ابزارها می‌دهد.
+
+```powershell
+$env:DATABASE_URL = "postgresql+psycopg://tamin@localhost:5432/tamin"
+$env:PGPASSWORD = "<رمز پایگاه داده>"
+python -m db.backup --output-dir data\backups --keep 14
+# بازیابی روی همان پایگاه (پس از توقف API)
+python -m db.restore data\backups\backup-YYYYMMDD-HHMMSS.dump --database-url $env:DATABASE_URL
+```
+
+- **PostgreSQL با دستور Docker (بدون نصب pg_dump روی ویندوز):** در PowerShell از
+  `cmd /c` برای هدایت باینری استفاده کنید (در `cmd` مسیر `data\backups` باید وجود
+  داشته باشد):
+
+```powershell
+cmd /c "docker compose exec -T db pg_dump -U tamin -d tamin -Fc --no-owner --no-privileges > data\backups\backup-YYYYMMDD-HHMMSS.dump"
+Get-FileHash data\backups\backup-YYYYMMDD-HHMMSS.dump -Algorithm SHA256
+docker compose stop api
+cmd /c "docker compose exec -T db pg_restore -U tamin -d tamin --clean --if-exists --no-owner --no-privileges < data\backups\backup-YYYYMMDD-HHMMSS.dump"
+docker compose start api
+```
+
+پس از بازیابی SQLite، ابزار `PRAGMA integrity_check` را اجرا می‌کند، وجود همهٔ
+جدول‌های مدل‌ها را بررسی می‌کند و شمارش ردیف‌های پایگاه بازیابی‌شده را با فایل
+پشتیبان مقایسه می‌کند؛ برای PostgreSQL نیز پس از `pg_restore` وجود جدول‌های
+مورد انتظار و شمارش ردیف‌ها بررسی و گزارش می‌شود. اگر checksum یا بررسی سلامت
+ناموفق باشد، ابزار با خطا متوقف می‌شود و پایگاه SQLite دست‌نخورده می‌ماند.
+
 ---
 
 ## ۵) دلتا
