@@ -25,9 +25,11 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db.models import (
+    AppUser,
     CrawlRun,
     Drug,
     DrugSpecialty,
@@ -64,6 +66,7 @@ PRESCRIPTION_PRINT = (Path(__file__).resolve().parent / "static"
 CONTRACTS_PAGE = Path(__file__).resolve().parent / "static" / "contracts.html"
 LOGIN_PAGE = Path(__file__).resolve().parent / "static" / "login.html"
 AUTH_BAR_JS = Path(__file__).resolve().parent / "static" / "auth_bar.js"
+USERS_PAGE = Path(__file__).resolve().parent / "static" / "users.html"
 
 PRESCRIPTION_STATUS_LABELS = {
     "pending_retrieval": "در انتظار دریافت",
@@ -105,11 +108,20 @@ def _is_protected_path(path: str) -> bool:
     if (path == "/api/v1/supplementary-contracts"
             or path.startswith("/api/v1/supplementary-contracts/")):
         return True
+    if path == "/api/v1/users" or path.startswith("/api/v1/users/"):
+        return True
     if path == "/prescriptions" or path.startswith("/prescriptions/"):
         return True
     if path == "/contracts" or path.startswith("/contracts/"):
         return True
+    if path == "/users" or path.startswith("/users/"):
+        return True
     return False
+
+
+def _is_pharmacist_only_path(path: str) -> bool:
+    return (path == "/users" or path.startswith("/users/")
+            or path == "/api/v1/users" or path.startswith("/api/v1/users/"))
 
 
 @app.middleware("http")
@@ -131,6 +143,24 @@ async def require_session(request: Request, call_next):
                 content={"detail": "برای دسترسی به این بخش باید وارد شوید."},
             )
         return RedirectResponse(url="/login", status_code=303)
+
+    if _is_pharmacist_only_path(path) and user.role != "pharmacist":
+        if path.startswith("/api/"):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "دسترسی به این بخش فقط برای نقش مسئول فنی مجاز است."},
+            )
+        return HTMLResponse(
+            status_code=403,
+            content=(
+                "<!doctype html><html lang=\"fa\" dir=\"rtl\"><head>"
+                "<meta charset=\"utf-8\"><title>دسترسی غیرمجاز</title></head>"
+                "<body style=\"font-family:Vazirmatn,'Segoe UI',Tahoma,sans-serif;"
+                "padding:24px;direction:rtl\"><h1>دسترسی غیرمجاز</h1>"
+                "<p>این بخش فقط برای نقش مسئول فنی قابل دسترسی است.</p>"
+                "<p><a href=\"/prescriptions/new\">بازگشت</a></p></body></html>"
+            ),
+        )
 
     request.state.user = user
     return await call_next(request)
@@ -161,6 +191,33 @@ class UserOut(BaseModel):
 class LoginOut(BaseModel):
     user: UserOut
     message: str = Field(description="پیام نتیجهٔ ورود")
+
+
+class UserAdminOut(BaseModel):
+    id: int = Field(description="شناسه کاربر")
+    username: str = Field(description="نام کاربری")
+    full_name: str = Field(description="نام کامل")
+    role: str = Field(description="نقش: pharmacist یا operator")
+    role_label: str = Field(description="نقش فارسی")
+    is_active: bool = Field(description="آیا حساب فعال است؟")
+    last_login_at: str | None = Field(description="زمان آخرین ورود (ISO-8601 UTC)")
+    created_at: str = Field(description="زمان ساخت حساب (ISO-8601 UTC)")
+
+
+class UserCreateIn(BaseModel):
+    full_name: str = Field(description="نام کامل")
+    username: str = Field(description="نام کاربری")
+    role: str = Field(description="نقش: pharmacist یا operator")
+    password: str = Field(description="رمز عبور (حداقل ۸ نویسه)")
+    is_active: bool = Field(default=True, description="آیا حساب فعال است؟")
+
+
+class UserUpdateIn(BaseModel):
+    full_name: str = Field(description="نام کامل")
+    role: str = Field(description="نقش: pharmacist یا operator")
+    is_active: bool = Field(description="آیا حساب فعال است؟")
+    password: str | None = Field(default=None,
+                                 description="رمز جدید (خالی یعنی بدون تغییر رمز)")
 
 
 class DrugOut(BaseModel):
@@ -780,6 +837,149 @@ def me(request: Request, session: DbSession):
         raise HTTPException(status_code=401,
                             detail="برای دسترسی به این بخش باید وارد شوید.")
     return _user_out(user)
+
+
+def _admin_user_out(user: AppUser) -> UserAdminOut:
+    return UserAdminOut(
+        id=user.id,
+        username=user.username,
+        full_name=user.full_name,
+        role=user.role,
+        role_label=auth_service.role_label(user.role),
+        is_active=bool(user.is_active),
+        last_login_at=user.last_login_at,
+        created_at=user.created_at,
+    )
+
+
+def _clean_full_name(value: str) -> str:
+    text = (value or "").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="نام کامل را وارد کنید.")
+    if len(text) > 200:
+        raise HTTPException(status_code=422,
+                            detail="نام کامل بیش از حد بلند است.")
+    return text
+
+
+def _clean_username(value: str) -> str:
+    text = (value or "").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="نام کاربری را وارد کنید.")
+    if len(text) < 3:
+        raise HTTPException(status_code=422,
+                            detail="نام کاربری باید حداقل ۳ نویسه باشد.")
+    if len(text) > 100:
+        raise HTTPException(status_code=422,
+                            detail="نام کاربری بیش از حد بلند است.")
+    if any(ch.isspace() for ch in text):
+        raise HTTPException(status_code=422,
+                            detail="نام کاربری نباید فاصله داشته باشد.")
+    return text
+
+
+def _clean_role(value: str) -> str:
+    role = (value or "").strip().lower()
+    if role not in auth_service.ROLE_LABELS:
+        raise HTTPException(status_code=422,
+                            detail="نقش انتخاب‌شده معتبر نیست.")
+    return role
+
+
+def _clean_password(value: str | None, required: bool) -> str | None:
+    if value is None or not value:
+        if required:
+            raise HTTPException(status_code=422, detail="رمز عبور را وارد کنید.")
+        return None
+    if len(value) < 8:
+        raise HTTPException(status_code=422,
+                            detail="رمز عبور باید حداقل ۸ نویسه باشد.")
+    if len(value) > 200:
+        raise HTTPException(status_code=422,
+                            detail="رمز عبور بیش از حد بلند است.")
+    return value
+
+
+@app.get(
+    "/users",
+    response_class=HTMLResponse,
+    summary="پنل مدیریت کاربران و نقش‌ها (مسئول فنی)",
+)
+def users_page():
+    return HTMLResponse(USERS_PAGE.read_text(encoding="utf-8"))
+
+
+@app.get(
+    "/api/v1/users",
+    response_model=list[UserAdminOut],
+    summary="فهرست کاربران (فقط مسئول فنی)",
+)
+def list_users(session: DbSession):
+    rows = session.scalars(select(AppUser).order_by(AppUser.id)).all()
+    return [_admin_user_out(user) for user in rows]
+
+
+@app.post(
+    "/api/v1/users",
+    response_model=UserAdminOut,
+    status_code=201,
+    summary="افزودن کاربر جدید (فقط مسئول فنی)",
+)
+def create_user(payload: UserCreateIn, session: DbSession):
+    full_name = _clean_full_name(payload.full_name)
+    username = _clean_username(payload.username)
+    role = _clean_role(payload.role)
+    password = _clean_password(payload.password, required=True)
+
+    existing = session.scalar(select(AppUser).where(AppUser.username == username))
+    if existing is not None:
+        raise HTTPException(status_code=409,
+                            detail="این نام کاربری قبلاً ثبت شده است.")
+
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    user = AppUser(
+        username=username,
+        password_hash=auth_service.hash_password(password),
+        full_name=full_name,
+        role=role,
+        is_active=bool(payload.is_active),
+        created_at=now,
+        last_login_at=None,
+    )
+    session.add(user)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409,
+                            detail="این نام کاربری قبلاً ثبت شده است.") from None
+    session.refresh(user)
+    return _admin_user_out(user)
+
+
+@app.put(
+    "/api/v1/users/{user_id}",
+    response_model=UserAdminOut,
+    summary="ویرایش کاربر، نقش، وضعیت فعال و رمز عبور (فقط مسئول فنی)",
+)
+def update_user(user_id: int, payload: UserUpdateIn, session: DbSession):
+    user = session.get(AppUser, user_id)
+    if user is None:
+        raise HTTPException(status_code=404,
+                            detail="کاربری با این شناسه پیدا نشد.")
+
+    full_name = _clean_full_name(payload.full_name)
+    role = _clean_role(payload.role)
+    new_password = _clean_password(payload.password, required=False)
+
+    user.full_name = full_name
+    user.role = role
+    user.is_active = bool(payload.is_active)
+    if new_password is not None:
+        user.password_hash = auth_service.hash_password(new_password)
+    session.commit()
+    session.refresh(user)
+    return _admin_user_out(user)
 
 
 @app.get(

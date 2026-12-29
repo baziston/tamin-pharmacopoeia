@@ -12,6 +12,8 @@
       "font-family:Vazirmatn,'Segoe UI',Tahoma,sans-serif;font-size:14px;direction:rtl}" +
       ".tamin-topbar .tb-user{font-weight:600}" +
       ".tamin-topbar .tb-role{color:#5f6b76;font-weight:400;margin-right:8px}" +
+      ".tamin-topbar .tb-actions{display:flex;align-items:center;gap:10px}" +
+      ".tamin-topbar a.tb-link{color:#0f6b5c;font-weight:600;text-decoration:none;font-size:13px}" +
       ".tamin-topbar button{font:inherit;font-size:13px;font-weight:700;padding:6px 14px;" +
       "border:1px solid #d5dce3;border-radius:8px;background:#eef1f4;color:#1f2933;cursor:pointer}" +
       ".tamin-topbar button:hover{background:#e2e8ee}";
@@ -29,6 +31,16 @@
     role.textContent = "نقش: " + (user.role_label || user.role || "—");
     info.appendChild(role);
 
+    var actions = document.createElement("span");
+    actions.className = "tb-actions";
+    if (user.role === "pharmacist") {
+      var usersLink = document.createElement("a");
+      usersLink.className = "tb-link";
+      usersLink.href = "/users";
+      usersLink.textContent = "مدیریت کاربران";
+      actions.appendChild(usersLink);
+    }
+
     var logout = document.createElement("button");
     logout.type = "button";
     logout.id = "logout-btn";
@@ -42,9 +54,10 @@
         .catch(function () { /* حتی در خطای شبکه به صفحهٔ ورود می‌رویم */ })
         .then(function () { window.location.href = "/login"; });
     });
+    actions.appendChild(logout);
 
     bar.appendChild(info);
-    bar.appendChild(logout);
+    bar.appendChild(actions);
     document.body.insertBefore(bar, document.body.firstChild);
   }
 
