@@ -33,6 +33,11 @@
 
     var actions = document.createElement("span");
     actions.className = "tb-actions";
+    var reportsLink = document.createElement("a");
+    reportsLink.className = "tb-link";
+    reportsLink.href = "/reports";
+    reportsLink.textContent = "گزارش روزانه";
+    actions.appendChild(reportsLink);
     if (user.role === "pharmacist") {
       var usersLink = document.createElement("a");
       usersLink.className = "tb-link";

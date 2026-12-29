@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Annotated
@@ -68,6 +68,7 @@ CONTRACTS_PAGE = Path(__file__).resolve().parent / "static" / "contracts.html"
 LOGIN_PAGE = Path(__file__).resolve().parent / "static" / "login.html"
 AUTH_BAR_JS = Path(__file__).resolve().parent / "static" / "auth_bar.js"
 USERS_PAGE = Path(__file__).resolve().parent / "static" / "users.html"
+REPORTS_PAGE = Path(__file__).resolve().parent / "static" / "reports.html"
 
 PRESCRIPTION_STATUS_LABELS = {
     "pending_retrieval": "در انتظار دریافت",
@@ -111,11 +112,15 @@ def _is_protected_path(path: str) -> bool:
         return True
     if path == "/api/v1/users" or path.startswith("/api/v1/users/"):
         return True
+    if path == "/api/v1/reports" or path.startswith("/api/v1/reports/"):
+        return True
     if path == "/prescriptions" or path.startswith("/prescriptions/"):
         return True
     if path == "/contracts" or path.startswith("/contracts/"):
         return True
     if path == "/users" or path.startswith("/users/"):
+        return True
+    if path == "/reports" or path.startswith("/reports/"):
         return True
     return False
 
@@ -454,6 +459,44 @@ class PrescriptionEvaluationOut(BaseModel):
     retrieval: RetrievalInfoOut = Field(
         description="وضعیت دریافت نسخه از سامانهٔ تأمین اجتماعی"
     )
+
+
+class ReportPrescriptionRow(BaseModel):
+    prescription_id: int = Field(description="شناسه نسخه")
+    item_count: int = Field(description="تعداد اقلام نسخه")
+    status: str = Field(description="کد وضعیت نسخه")
+    status_label: str = Field(description="وضعیت فارسی نسخه")
+    created_at: str = Field(description="زمان ثبت نسخه (ISO-8601 UTC)")
+    total_base_patient_share_rial: Decimal | None = Field(
+        description="جمع سهم بیمار بیمهٔ پایه (ریال)"
+    )
+    total_supplementary_rial: Decimal | None = Field(
+        description="جمع سهم بیمهٔ تکمیلی (ریال)"
+    )
+    total_final_patient_share_rial: Decimal | None = Field(
+        description="جمع سهم نهایی بیمار (ریال)"
+    )
+
+
+class ReportSummaryOut(BaseModel):
+    prescription_count: int = Field(description="تعداد نسخه‌ها در بازهٔ گزارش")
+    total_base_patient_share_rial: Decimal | None = Field(
+        description="جمع سهم بیمار بیمهٔ پایه همهٔ نسخه‌ها (ریال)"
+    )
+    total_supplementary_rial: Decimal | None = Field(
+        description="جمع سهم بیمهٔ تکمیلی همهٔ نسخه‌ها (ریال)"
+    )
+    total_final_patient_share_rial: Decimal | None = Field(
+        description="جمع سهم نهایی بیمار همهٔ نسخه‌ها (ریال)"
+    )
+
+
+class PrescriptionReportOut(BaseModel):
+    from_date: str | None = Field(description="تاریخ شروع بازه (YYYY-MM-DD)")
+    to_date: str | None = Field(description="تاریخ پایان بازه (YYYY-MM-DD)")
+    status: str | None = Field(description="فیلتر وضعیت نسخه")
+    summary: ReportSummaryOut = Field(description="کارت‌های خلاصهٔ گزارش")
+    items: list[ReportPrescriptionRow] = Field(description="فهرست نسخه‌های گزارش")
 
 
 # --------------------------------------------------------------------------- #
@@ -802,6 +845,7 @@ def root():
         "صفحهٔ نسخه": "/prescriptions/{id}",
         "قوانین": "/api/v1/rules",
         "قراردادهای بیمهٔ تکمیلی": "/contracts",
+        "گزارش روزانه": "/reports",
     }
 
 
@@ -1473,4 +1517,126 @@ def latest_run(session: DbSession):
             conflict_rows=run.conflict_rows or 0,
             note=run.note,
         ),
+    )
+
+
+def _parse_report_date(value: str | None, label: str) -> str | None:
+    if value is None or not value.strip():
+        return None
+    try:
+        return date.fromisoformat(value.strip()).isoformat()
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{label} معتبر نیست؛ قالب YYYY-MM-DD باشد.",
+        ) from None
+
+
+def _sum_decimals_or_none(values: list[Decimal | None]) -> Decimal | None:
+    if any(value is None for value in values):
+        return None
+    total = Decimal("0")
+    for value in values:
+        total += Decimal(value)
+    return total
+
+
+@app.get(
+    "/reports",
+    response_class=HTMLResponse,
+    summary="صفحهٔ گزارش روزانهٔ نسخه‌ها و سهم بیمار",
+)
+def reports_page():
+    return HTMLResponse(REPORTS_PAGE.read_text(encoding="utf-8"))
+
+
+@app.get(
+    "/api/v1/reports/prescriptions",
+    response_model=PrescriptionReportOut,
+    summary="گزارش نسخه‌ها و جمع سهم‌های بیمار در بازهٔ تاریخ",
+)
+def prescriptions_report(
+    session: DbSession,
+    date_from: Annotated[
+        str | None,
+        Query(alias="from", description="از تاریخ (YYYY-MM-DD)"),
+    ] = None,
+    date_to: Annotated[
+        str | None,
+        Query(alias="to", description="تا تاریخ (YYYY-MM-DD)"),
+    ] = None,
+    status: Annotated[
+        str | None,
+        Query(description="فیلتر وضعیت نسخه"),
+    ] = None,
+):
+    from_date = _parse_report_date(date_from, "تاریخ شروع")
+    to_date = _parse_report_date(date_to, "تاریخ پایان")
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(
+            status_code=422,
+            detail="تاریخ شروع نباید بعد از تاریخ پایان باشد.",
+        )
+
+    status_filter = (status or "").strip() or None
+    if status_filter is not None and status_filter not in PRESCRIPTION_STATUS_LABELS:
+        raise HTTPException(status_code=422,
+                            detail="وضعیت انتخاب‌شده معتبر نیست.")
+
+    conditions = []
+    if from_date:
+        conditions.append(Prescription.created_at >= f"{from_date}T00:00:00")
+    if to_date:
+        next_day = (date.fromisoformat(to_date) + timedelta(days=1)).isoformat()
+        conditions.append(Prescription.created_at < f"{next_day}T00:00:00")
+    if status_filter is not None:
+        conditions.append(Prescription.status == status_filter)
+
+    statement = select(Prescription)
+    if conditions:
+        statement = statement.where(*conditions)
+    statement = statement.order_by(Prescription.created_at.desc(),
+                                   Prescription.id.desc())
+    prescriptions = list(session.scalars(statement).all())
+
+    rows: list[ReportPrescriptionRow] = []
+    for prescription in prescriptions:
+        evaluation = _prescription_evaluation(session, prescription)
+        totals = evaluation.supplementary_summary
+        rows.append(ReportPrescriptionRow(
+            prescription_id=prescription.id,
+            item_count=len(evaluation.items),
+            status=prescription.status,
+            status_label=PRESCRIPTION_STATUS_LABELS.get(prescription.status,
+                                                        prescription.status),
+            created_at=prescription.created_at,
+            total_base_patient_share_rial=(
+                Decimal(totals.total_base_patient_share_rial)
+                if totals.total_base_patient_share_rial is not None else None
+            ),
+            total_supplementary_rial=(
+                Decimal(totals.total_supplementary_rial)
+                if totals.total_supplementary_rial is not None else None
+            ),
+            total_final_patient_share_rial=(
+                Decimal(totals.total_final_patient_share_rial)
+                if totals.total_final_patient_share_rial is not None else None
+            ),
+        ))
+
+    summary = ReportSummaryOut(
+        prescription_count=len(rows),
+        total_base_patient_share_rial=_sum_decimals_or_none(
+            [row.total_base_patient_share_rial for row in rows]),
+        total_supplementary_rial=_sum_decimals_or_none(
+            [row.total_supplementary_rial for row in rows]),
+        total_final_patient_share_rial=_sum_decimals_or_none(
+            [row.total_final_patient_share_rial for row in rows]),
+    )
+    return PrescriptionReportOut(
+        from_date=from_date,
+        to_date=to_date,
+        status=status_filter,
+        summary=summary,
+        items=rows,
     )

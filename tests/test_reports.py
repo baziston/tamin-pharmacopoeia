@@ -1,0 +1,240 @@
+"""تست‌های گزارش روزانهٔ نسخه‌ها و سهم بیمار."""
+from __future__ import annotations
+
+import sqlite3
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from api.main import app  # noqa: E402
+from auth_utils import authenticate  # noqa: E402
+from db.models import Base, Drug  # noqa: E402
+
+VALID_NATIONAL_CODE = "0499370899"
+
+
+def D(value) -> Decimal:
+    return Decimal(str(value))
+
+
+def _make_db(db: Path) -> None:
+    engine = create_engine(f"sqlite:///{db}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(Drug(
+            code="01279", name="VERAPAMIL 40 mg TABLET", insured="است",
+            prescribe_cap="300", prescribe_cap_num=300.0,
+            barcode_required=0, e_prescription_only=0, special_disease=0,
+            price_without_subsidy=19437, org_share_percent=70.0,
+            gov_subsidy=1563, org_accepted_total=21000,
+        ))
+        session.commit()
+    engine.dispose()
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    db = tmp_path / "reports.db"
+    _make_db(db)
+    monkeypatch.setenv("TAMIN_DB", str(db))
+    return authenticate(TestClient(app), monkeypatch), db
+
+
+def _new_prescription(c, tracking):
+    r = c.post("/api/v1/prescriptions", json={
+        "national_code": VALID_NATIONAL_CODE,
+        "tracking_code": tracking,
+    })
+    assert r.status_code == 201
+    return r.json()["id"]
+
+
+def _add_item(c, pid, quantity="1"):
+    r = c.post(f"/api/v1/prescriptions/{pid}/items", json={
+        "drug_code": "01279", "quantity": quantity, "is_electronic": True,
+    })
+    assert r.status_code == 201
+    return r.json()
+
+
+def _set_db(db, pid, *, created_at=None, status=None):
+    con = sqlite3.connect(db)
+    if created_at is not None:
+        con.execute("UPDATE prescription SET created_at=? WHERE id=?",
+                    (created_at, pid))
+    if status is not None:
+        con.execute("UPDATE prescription SET status=? WHERE id=?",
+                    (status, pid))
+    con.commit()
+    con.close()
+
+
+def test_reports_page_requires_login_and_layout(client):
+    c, _ = client
+    anon = TestClient(app)
+    r = anon.get("/reports", follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/login"
+    assert anon.get("/api/v1/reports/prescriptions").status_code == 401
+
+    html = c.get("/reports").text
+    assert 'dir="rtl"' in html and 'lang="fa"' in html
+    for label in (
+        "گزارش روزانهٔ نسخه‌ها و سهم بیمار",
+        "از تاریخ", "تا تاریخ", "وضعیت", "نمایش گزارش",
+        "تعداد نسخه‌ها", "جمع سهم نهایی بیمار", "جمع سهم تکمیلی",
+        "جمع سهم بیمار بیمهٔ پایه", "جمع سهم بیمهٔ تکمیلی",
+        "سهم نهایی بیمار", "موردی در این بازه نبود",
+    ):
+        assert label in html
+    assert "/api/v1/reports/prescriptions" in html
+    assert "/prescriptions/" in html
+    assert '<script src="/auth-bar.js"></script>' in html
+    assert "کد ملی" not in html
+
+
+def test_report_api_calculates_decimal_totals_and_filters(client):
+    c, db = client
+    p1 = _new_prescription(c, "TRK-REP-1")
+    _add_item(c, p1, "1")
+
+    p2 = _new_prescription(c, "TRK-REP-2")
+    _add_item(c, p2, "3")
+    contract = c.post("/api/v1/supplementary-contracts", json={
+        "name": "قرارداد گزارش", "insurer": "Rasa TPA",
+        "coverage_cap_rial": 500000, "franchise_percent": "30",
+        "excluded_drug_codes": [],
+    })
+    assert contract.status_code == 201
+    assigned = c.put(
+        f"/api/v1/prescriptions/{p2}/supplementary-contract",
+        json={"contract_id": contract.json()["id"]},
+    )
+    assert assigned.status_code == 200
+
+    _set_db(db, p1, created_at="2026-01-10T10:00:00+00:00")
+    _set_db(db, p2, created_at="2026-01-11T10:00:00+00:00")
+
+    all_report = c.get("/api/v1/reports/prescriptions")
+    assert all_report.status_code == 200, all_report.text
+    body = all_report.json()
+    assert body["from_date"] is None and body["to_date"] is None
+    assert body["status"] is None
+    assert [row["prescription_id"] for row in body["items"]] == [p2, p1]
+    assert "national_code" not in body["items"][0]
+
+    row2, row1 = body["items"]
+    assert row2["item_count"] == 1
+    assert row2["status"] == "pending_retrieval"
+    assert row2["status_label"] == "در انتظار دریافت"
+    assert D(row2["total_base_patient_share_rial"]) == Decimal("17493")
+    assert D(row2["total_supplementary_rial"]) == Decimal("12245")
+    assert D(row2["total_final_patient_share_rial"]) == Decimal("5248")
+
+    assert row1["item_count"] == 1
+    assert D(row1["total_base_patient_share_rial"]) == Decimal("5831")
+    assert D(row1["total_supplementary_rial"]) == Decimal("0")
+    assert D(row1["total_final_patient_share_rial"]) == Decimal("5831")
+
+    summary = body["summary"]
+    assert summary["prescription_count"] == 2
+    assert D(summary["total_base_patient_share_rial"]) == Decimal("23324")
+    assert D(summary["total_supplementary_rial"]) == Decimal("12245")
+    assert D(summary["total_final_patient_share_rial"]) == Decimal("11079")
+
+    # فیلتر بازهٔ تاریخ (شامل هر دو سر بازه)
+    ranged = c.get("/api/v1/reports/prescriptions",
+                   params={"from": "2026-01-10", "to": "2026-01-11"})
+    assert ranged.status_code == 200
+    assert [r["prescription_id"] for r in ranged.json()["items"]] == [p2, p1]
+
+    day = c.get("/api/v1/reports/prescriptions",
+                params={"from": "2026-01-10", "to": "2026-01-10"})
+    assert [r["prescription_id"] for r in day.json()["items"]] == [p1]
+    assert day.json()["summary"]["prescription_count"] == 1
+    assert D(day.json()["summary"]["total_final_patient_share_rial"]) == Decimal("5831")
+
+    open_start = c.get("/api/v1/reports/prescriptions",
+                       params={"to": "2026-01-10"})
+    assert [r["prescription_id"] for r in open_start.json()["items"]] == [p1]
+
+    open_end = c.get("/api/v1/reports/prescriptions",
+                     params={"from": "2026-01-11"})
+    assert [r["prescription_id"] for r in open_end.json()["items"]] == [p2]
+
+    empty = c.get("/api/v1/reports/prescriptions",
+                  params={"from": "2030-01-01"})
+    assert empty.status_code == 200
+    assert empty.json()["items"] == []
+    assert empty.json()["summary"]["prescription_count"] == 0
+    assert D(empty.json()["summary"]["total_final_patient_share_rial"]) == Decimal("0")
+
+    # فیلتر وضعیت
+    _set_db(db, p2, status="awaiting_manual")
+    waiting = c.get("/api/v1/reports/prescriptions",
+                    params={"status": "awaiting_manual"})
+    assert waiting.status_code == 200
+    assert [r["prescription_id"] for r in waiting.json()["items"]] == [p2]
+    assert waiting.json()["items"][0]["status_label"] == "منتظر ورود دستی"
+
+    retrieved = c.get("/api/v1/reports/prescriptions",
+                      params={"status": "retrieved"})
+    assert retrieved.json()["items"] == []
+
+
+def test_report_api_date_and_status_validation(client):
+    c, _ = client
+    bad_from = c.get("/api/v1/reports/prescriptions",
+                     params={"from": "2026-13-40"})
+    assert bad_from.status_code == 422
+    assert "تاریخ شروع" in bad_from.json()["detail"]
+
+    bad_to = c.get("/api/v1/reports/prescriptions",
+                   params={"to": "not-a-date"})
+    assert bad_to.status_code == 422
+    assert "تاریخ پایان" in bad_to.json()["detail"]
+
+    reversed_range = c.get("/api/v1/reports/prescriptions",
+                           params={"from": "2026-02-01", "to": "2026-01-01"})
+    assert reversed_range.status_code == 422
+    assert "بعد از" in reversed_range.json()["detail"]
+
+    bad_status = c.get("/api/v1/reports/prescriptions",
+                       params={"status": "unknown"})
+    assert bad_status.status_code == 422
+    assert "وضعیت" in bad_status.json()["detail"]
+
+
+def test_report_handles_prescription_without_items(client):
+    c, _ = client
+    pid = _new_prescription(c, "TRK-EMPTY-RX")
+    body = c.get("/api/v1/reports/prescriptions").json()
+    row = next(r for r in body["items"] if r["prescription_id"] == pid)
+    assert row["item_count"] == 0
+    assert D(row["total_base_patient_share_rial"]) == Decimal("0")
+    assert D(row["total_supplementary_rial"]) == Decimal("0")
+    assert D(row["total_final_patient_share_rial"]) == Decimal("0")
+
+
+def test_operator_can_view_reports(client):
+    c, _ = client
+    created = c.post("/api/v1/users", json={
+        "full_name": "اپراتور گزارش", "username": "report_op",
+        "role": "operator", "password": "OperatorPass1", "is_active": True,
+    })
+    assert created.status_code == 201
+    operator = TestClient(app)
+    login = operator.post("/api/v1/auth/login", json={
+        "username": "report_op", "password": "OperatorPass1"})
+    assert login.status_code == 200
+    assert operator.get("/reports").status_code == 200
+    assert operator.get("/api/v1/reports/prescriptions").status_code == 200
