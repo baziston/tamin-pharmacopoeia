@@ -35,6 +35,7 @@ from db.models import (
     DrugSpecialty,
     Prescription,
     PrescriptionItem,
+    PrescriptionItemDecision,
     Rule,
     Specialty,
     SupplementaryContract,
@@ -388,6 +389,27 @@ class SupplementarySummaryOut(BaseModel):
     warnings: list[str] = Field(description="هشدارهای محاسبه در سطح نسخه")
 
 
+class DecisionIn(BaseModel):
+    decision: str = Field(description="تصمیم: approved یا rejected")
+    reason: str | None = Field(default=None, description="علت اختیاری تصمیم")
+
+
+class DecisionOut(BaseModel):
+    decision: str = Field(description="approved یا rejected")
+    decision_label: str = Field(description="برچسب فارسی تصمیم")
+    reason: str | None = Field(description="علت ثبت‌شده")
+    decided_by_user_id: int | None = Field(description="شناسه کاربر تصمیم‌گیرنده")
+    decided_by_name: str = Field(description="نام کامل تصمیم‌گیرنده")
+    decided_by_username: str = Field(description="نام کاربری تصمیم‌گیرنده")
+    decided_at: str = Field(description="زمان ثبت تصمیم (ISO-8601 UTC)")
+
+
+DECISION_LABELS = {
+    "approved": "تأییدشده",
+    "rejected": "ردشده",
+}
+
+
 class ItemEvaluationOut(BaseModel):
     id: int = Field(description="شناسه قلم نسخه")
     drug_code: str = Field(description="کد دارو")
@@ -402,6 +424,9 @@ class ItemEvaluationOut(BaseModel):
     )
     supplementary: SupplementaryItemOut = Field(
         description="سهم بیمهٔ تکمیلی و سهم نهایی بیمار (ریال)"
+    )
+    decision: DecisionOut | None = Field(
+        description="آخرین تصمیم انسانی ثبت‌شده برای این قلم (در صورت وجود)"
     )
 
 
@@ -639,6 +664,18 @@ def _supplementary_item_out(line) -> SupplementaryItemOut:
     )
 
 
+def _decision_out(row: PrescriptionItemDecision) -> DecisionOut:
+    return DecisionOut(
+        decision=row.decision,
+        decision_label=DECISION_LABELS.get(row.decision, row.decision),
+        reason=row.reason,
+        decided_by_user_id=row.decided_by_user_id,
+        decided_by_name=row.decided_by_name,
+        decided_by_username=row.decided_by_username,
+        decided_at=row.decided_at,
+    )
+
+
 def _prescription_evaluation(session: Session,
                              prescription: Prescription) -> PrescriptionEvaluationOut:
     rules = _load_rules(session)
@@ -647,6 +684,17 @@ def _prescription_evaluation(session: Session,
         .where(PrescriptionItem.prescription_id == prescription.id)
         .order_by(PrescriptionItem.id)
     ).all())
+
+    latest_decisions: dict[int, PrescriptionItemDecision] = {}
+    item_ids = [item.id for item in items]
+    if item_ids:
+        decisions = session.scalars(
+            select(PrescriptionItemDecision)
+            .where(PrescriptionItemDecision.prescription_item_id.in_(item_ids))
+            .order_by(PrescriptionItemDecision.id)
+        ).all()
+        for decision in decisions:
+            latest_decisions[decision.prescription_item_id] = decision
 
     drugs: dict[str, Drug] = {}
     codes = {item.drug_code for item in items}
@@ -700,6 +748,8 @@ def _prescription_evaluation(session: Session,
             checks=[_check_out(r) for r in results],
             base_insurance=base,
             supplementary=_supplementary_item_out(line),
+            decision=(_decision_out(latest_decisions[item.id])
+                      if item.id in latest_decisions else None),
         ))
 
     summary = SupplementarySummaryOut(
@@ -1112,6 +1162,55 @@ def add_prescription_item(
 
     evaluation = _prescription_evaluation(session, prescription)
     return next(entry for entry in evaluation.items if entry.id == item.id)
+
+
+@app.post(
+    "/api/v1/prescriptions/{prescription_id}/items/{item_id}/decision",
+    response_model=PrescriptionEvaluationOut,
+    summary="ثبت یا تغییر تصمیم انسانی برای یک قلم نسخه",
+)
+def decide_prescription_item(
+    prescription_id: int,
+    item_id: int,
+    payload: DecisionIn,
+    request: Request,
+    session: DbSession,
+):
+    prescription = session.get(Prescription, prescription_id)
+    if prescription is None:
+        raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
+
+    item = session.get(PrescriptionItem, item_id)
+    if item is None or item.prescription_id != prescription_id:
+        raise HTTPException(status_code=404,
+                            detail="قلم نسخه با این شناسه پیدا نشد.")
+
+    decision = (payload.decision or "").strip().lower()
+    if decision not in DECISION_LABELS:
+        raise HTTPException(status_code=422,
+                            detail="تصمیم انتخاب‌شده معتبر نیست.")
+
+    reason = (payload.reason or "").strip() or None
+    if reason is not None and len(reason) > 1000:
+        raise HTTPException(status_code=422,
+                            detail="علت تصمیم بیش از حد بلند است.")
+
+    user = getattr(request.state, "user", None)
+    if user is None:
+        raise HTTPException(status_code=401,
+                            detail="برای دسترسی به این بخش باید وارد شوید.")
+
+    session.add(PrescriptionItemDecision(
+        prescription_item_id=item.id,
+        decision=decision,
+        reason=reason,
+        decided_by_user_id=user.id,
+        decided_by_name=user.full_name,
+        decided_by_username=user.username,
+        decided_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+    ))
+    session.commit()
+    return _prescription_evaluation(session, prescription)
 
 
 @app.get(

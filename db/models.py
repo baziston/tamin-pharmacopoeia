@@ -192,6 +192,29 @@ class PrescriptionItem(Base):
     created_at: Mapped[str] = mapped_column(String, nullable=False)
 
 
+class PrescriptionItemDecision(Base):
+    """تصمیم انسانی ثبت‌شده برای یک قلم نسخه (تاریخچهٔ تصمیم‌ها حفظ می‌شود)."""
+
+    __tablename__ = "prescription_item_decision"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    prescription_item_id: Mapped[int] = mapped_column(
+        ForeignKey("prescription_item.id", ondelete="CASCADE",
+                   name="fk_decision_item"),
+        nullable=False,
+        index=True,
+    )
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    decided_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_decision_user"),
+        nullable=True,
+    )
+    decided_by_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    decided_by_username: Mapped[str] = mapped_column(String(100), nullable=False)
+    decided_at: Mapped[str] = mapped_column(String, nullable=False)
+
+
 class Rule(Base):
     """قانون نسخه‌بندی‌شده (نسخه‌دار) برای بررسی اقلام نسخه."""
 

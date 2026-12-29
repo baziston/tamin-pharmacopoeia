@@ -157,6 +157,7 @@ uvicorn api.main:app --reload
 | `GET /prescriptions/{id}` | صفحهٔ نسخه: جست‌وجو و افزودن قلم دارویی، بررسی قوانین، سهم بیمهٔ پایه و تکمیلی |
 | `GET /prescriptions/{id}/print` | برگهٔ چاپی راست‌به‌چپ خلاصهٔ نسخه (A4) با جدول اقلام، سهم نهایی بیمار، هشدارها و دکمهٔ چاپ |
 | `POST /api/v1/prescriptions/{id}/items` | افزودن قلم دارویی (کد دارو، تعداد، نوع تجویز) و بررسی فوری آن |
+| `POST /api/v1/prescriptions/{id}/items/{item_id}/decision` | ثبت یا تغییر تصمیم انسانی («تأیید»/«رد») برای یک قلم با علت اختیاری |
 | `GET /api/v1/prescriptions/{id}/evaluation` | فهرست اقلام نسخه همراه با نتیجهٔ هر بررسی، سهم پایه و سهم تکمیلی |
 | `POST /api/v1/prescriptions/{id}/retrieve` | دریافت نسخه از سامانهٔ تأمین اجتماعی، ذخیرهٔ پاسخ خام و ثبت اقلام برای ارزیابی |
 | `PUT /api/v1/prescriptions/{id}/supplementary-contract` | انتخاب یا حذف قرارداد بیمهٔ تکمیلی نسخه (`contract_id` یا `null`) |
@@ -165,6 +166,15 @@ uvicorn api.main:app --reload
 | `GET /api/v1/supplementary-contracts` | فهرست قراردادهای بیمهٔ تکمیلی |
 | `POST /api/v1/supplementary-contracts` | ثبت قرارداد بیمهٔ تکمیلی (نام، بیمه‌گر/TPA، سقف تعهد، فرانشیز، کدهای مستثنا) |
 | `PUT /api/v1/supplementary-contracts/{id}` | ویرایش قرارداد بیمهٔ تکمیلی |
+
+**تأیید انسانی اقلام:** در صفحهٔ نسخه زیر هر قلم دکمه‌های «تأیید» و «رد» و کادر
+«علت تصمیم (اختیاری)» قرار دارد. هر تصمیم با کاربر (شناسه، نام کامل و نام
+کاربری)، زمان و علت در جدول `prescription_item_decision` (مهاجرت
+`alembic/versions/0007_item_decisions.py`) ثبت می‌شود. تغییر تصمیم مجاز است و
+سابقهٔ تصمیم‌ها حفظ می‌شود؛ در API ارزیابی و صفحهٔ نسخه همیشه **آخرین تصمیم**
+در فیلد `decision` هر قلم (شامل `decision`، `decision_label`، `reason`،
+`decided_by_name`، `decided_by_username`، `decided_at`) نمایش داده می‌شود.
+ثبت تصمیم برای هر کاربر دارای نشست معتبر (مسئول فنی یا اپراتور) مجاز است.
 
 **ورود کاربران و نشست امن:** جدول‌های `app_user` و `user_session` (مهاجرت
 `alembic/versions/0006_users_sessions.py`) برای احراز هویت استفاده می‌شوند. رمزها با

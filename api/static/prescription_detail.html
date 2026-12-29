@@ -183,6 +183,21 @@
   .retrieval-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
   .retrieval-meta { color: var(--muted); font-size: 13px; }
   .result.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .decision-box {
+    margin: 10px 0 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+  }
+  .decision-recorded { margin-bottom: 8px; font-size: 14px; }
+  .decision-meta { display: block; color: var(--muted); font-size: 13px; }
+  .decision-reason { margin: 4px 0 0; font-size: 13px; }
+  .decision-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .decision-reason-input { flex: 1 1 200px; margin: 0; }
+  .decision-btn { padding: 8px 16px; }
+  .decision-btn.reject { background: var(--bad-fg); }
+  .decision-btn.reject:hover:not(:disabled) { background: #6f1713; }
   @media (max-width: 720px) {
     .finance-grid { grid-template-columns: repeat(2, 1fr); }
   }
@@ -267,6 +282,7 @@
 
   <section class="card">
     <h2>اقلام نسخه و نتیجهٔ بررسی قوانین</h2>
+    <div id="items-result" class="result" role="status" aria-live="polite" hidden></div>
     <div class="legend">
       <span class="badge ok">تأییدشده</span>
       <span class="badge bad">ردشده</span>
@@ -311,6 +327,7 @@
   var applyContractBtn = document.getElementById("apply-contract");
   var contractResult = document.getElementById("contract-result");
   var summaryBox = document.getElementById("summary-box");
+  var itemsResult = document.getElementById("items-result");
   var retrieveBtn = document.getElementById("retrieve-btn");
   var retrievalMessage = document.getElementById("retrieval-message");
   var retrievalMeta = document.getElementById("retrieval-meta");
@@ -470,6 +487,102 @@
     if (value === null || value === undefined) return "—";
     var number = Number(value);
     return (isFinite(number) ? number.toLocaleString("fa-IR") : String(value)) + "٪";
+  }
+
+  function formatDateTime(value) {
+    if (!value) return "—";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+    try { return date.toLocaleString("fa-IR"); }
+    catch (e) { return String(value); }
+  }
+
+  function showItemsResult(kind, text) {
+    itemsResult.hidden = false;
+    itemsResult.className = "result " + kind;
+    itemsResult.textContent = text;
+  }
+
+  function renderDecision(item) {
+    var box = make("div", "decision-box");
+    var info = item.decision;
+
+    if (info) {
+      var recorded = make("div", "decision-recorded");
+      recorded.appendChild(make("span", null, "تصمیم انسانی ثبت‌شده: "));
+      recorded.appendChild(badge(
+        info.decision === "approved" ? "confirmed" : "rejected",
+        info.decision_label || info.decision
+      ));
+      recorded.appendChild(make("span", "decision-meta",
+        "توسط " + (info.decided_by_name || "—") +
+        (info.decided_by_username ? " (" + info.decided_by_username + ")" : "") +
+        " — " + formatDateTime(info.decided_at)));
+      if (info.reason) {
+        recorded.appendChild(make("p", "decision-reason", "علت: " + info.reason));
+      }
+      box.appendChild(recorded);
+    }
+
+    var controls = make("div", "decision-controls");
+    var reasonInput = document.createElement("input");
+    reasonInput.type = "text";
+    reasonInput.className = "decision-reason-input";
+    reasonInput.maxLength = 1000;
+    reasonInput.placeholder = info
+      ? "علت تصمیم جدید (اختیاری)" : "علت تصمیم (اختیاری)";
+    reasonInput.setAttribute("aria-label", "علت تصمیم");
+
+    var approveBtn = make("button", "decision-btn approve", "تأیید");
+    approveBtn.type = "button";
+    var rejectBtn = make("button", "decision-btn reject", "رد");
+    rejectBtn.type = "button";
+
+    function submitDecision(decision) {
+      approveBtn.disabled = true;
+      rejectBtn.disabled = true;
+      itemsResult.hidden = true;
+      fetch("/api/v1/prescriptions/" + prescriptionId + "/items/" +
+            item.id + "/decision", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision: decision,
+          reason: reasonInput.value.trim() || null
+        })
+      })
+        .then(function (res) {
+          if (res.status === 401) {
+            window.location.href = "/login";
+            return null;
+          }
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (res.ok) {
+              render(data);
+              showItemsResult("ok", "تصمیم انسانی ثبت شد.");
+            } else {
+              showItemsResult("error", typeof data.detail === "string"
+                ? data.detail : "ثبت تصمیم ناموفق بود.");
+              approveBtn.disabled = false;
+              rejectBtn.disabled = false;
+            }
+          });
+        })
+        .catch(function () {
+          showItemsResult("error", "ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+          approveBtn.disabled = false;
+          rejectBtn.disabled = false;
+        });
+    }
+
+    approveBtn.addEventListener("click", function () { submitDecision("approved"); });
+    rejectBtn.addEventListener("click", function () { submitDecision("rejected"); });
+    controls.appendChild(reasonInput);
+    controls.appendChild(approveBtn);
+    controls.appendChild(rejectBtn);
+    box.appendChild(controls);
+    return box;
   }
 
   function appendWarnings(box, warnings) {
@@ -644,6 +757,7 @@
       card.appendChild(meta);
 
       card.appendChild(renderFinance(item.base_insurance, item.supplementary));
+      card.appendChild(renderDecision(item));
 
       (item.checks || []).forEach(function (check) {
         var row = make("div", "check-row");
