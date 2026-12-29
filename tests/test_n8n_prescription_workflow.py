@@ -63,9 +63,20 @@ def test_normalize_node_converts_persian_and_arabic_digits():
 def test_http_nodes_call_existing_api_with_env_base_url():
     wf = _load()
     http_nodes = [n for n in wf["nodes"] if n["type"] == "n8n-nodes-base.httpRequest"]
-    assert len(http_nodes) == 2
-    post = next(n for n in http_nodes if n["parameters"].get("method") == "POST")
+    assert len(http_nodes) == 3
+    login = next(n for n in http_nodes
+                 if "/api/v1/auth/login" in n["parameters"]["url"])
+    post = next(n for n in http_nodes
+                if n["parameters"].get("method") == "POST"
+                and "/api/v1/prescriptions" in n["parameters"]["url"])
     get = next(n for n in http_nodes if n["parameters"].get("method") == "GET")
+
+    assert "TAMIN_API_URL" in login["parameters"]["url"]
+    assert "$env.TAMIN_N8N_USERNAME" in login["parameters"]["jsonBody"]
+    assert "$env.TAMIN_N8N_PASSWORD" in login["parameters"]["jsonBody"]
+    assert login["parameters"]["sendBody"] is True
+    assert login["parameters"]["contentType"] == "json"
+    assert login["parameters"]["specifyBody"] == "json"
 
     assert "TAMIN_API_URL" in post["parameters"]["url"]
     assert "/api/v1/prescriptions" in post["parameters"]["url"]
@@ -74,28 +85,57 @@ def test_http_nodes_call_existing_api_with_env_base_url():
     assert post["parameters"]["sendBody"] is True
     assert post["parameters"]["contentType"] == "json"
     assert post["parameters"]["specifyBody"] == "json"
+    assert post["parameters"]["sendHeaders"] is True
+    assert post["parameters"]["specifyHeaders"] == "keypair"
+    cookie_header = post["parameters"]["headerParameters"]["parameters"][0]
+    assert cookie_header["name"] == "Cookie"
+    assert "cookie_header" in cookie_header["value"]
 
     assert "TAMIN_API_URL" in get["parameters"]["url"]
     assert "/api/v1/prescriptions/" in get["parameters"]["url"]
     assert "/evaluation" in get["parameters"]["url"]
+    assert get["parameters"]["sendHeaders"] is True
+    get_cookie = get["parameters"]["headerParameters"]["parameters"][0]
+    assert get_cookie["name"] == "Cookie"
+    assert "استخراج نشست" in get_cookie["value"]
+    assert "cookie_header" in get_cookie["value"]
 
-    for node in (post, get):
+    for node in (login, post, get):
         response = node["parameters"]["options"]["response"]["response"]
         assert response["fullResponse"] is True
         assert response["neverError"] is True
         assert node["onError"] == "continueErrorOutput"
 
 
-def test_if_branches_on_created_status_201():
+def test_login_session_extraction_code_handles_cookie_and_errors():
     wf = _load()
-    if_node = next(n for n in wf["nodes"] if n["type"] == "n8n-nodes-base.if")
-    condition = if_node["parameters"]["conditions"]["conditions"][0]
+    session = next(n for n in wf["nodes"] if n["id"] == "extract-session")
+    code = session["parameters"]["jsCode"]
+    for token in (
+        "tamin_session", "set-cookie", "cookie_header", "login_ok",
+        "requires_login", "error_detail", "$('تبدیل ارقام ورودی')",
+        "national_code", "tracking_code", "body.user",
+    ):
+        assert token in code
+    assert session["parameters"]["jsCode"].count("login_ok") >= 2
+
+
+def test_if_branches_on_login_and_created_status():
+    wf = _load()
+    by_id = {n["id"]: n for n in wf["nodes"]}
+    created = by_id["created-ok"]
+    condition = created["parameters"]["conditions"]["conditions"][0]
     assert "statusCode" in condition["leftValue"]
     assert condition["rightValue"] == "201"
     assert condition["operator"]["operation"] == "equals"
 
+    login_ok = by_id["login-ok"]
+    login_condition = login_ok["parameters"]["conditions"]["conditions"][0]
+    assert "login_ok" in login_condition["leftValue"]
+    assert login_condition["rightValue"] == "true"
 
-def test_result_formatter_covers_success_validation_and_connection_error():
+
+def test_result_formatter_covers_success_validation_login_and_connection_error():
     wf = _load()
     formatter = next(
         n for n in wf["nodes"]
@@ -107,6 +147,8 @@ def test_result_formatter_covers_success_validation_and_connection_error():
         "result_html", "TAMIN_API_URL", "سهم نهایی بیمار",
         "/prescriptions/", "خطای اعتبارسنجی نسخه", "خطای اتصال به سرویس",
         "statusCode", "body.detail", "body.prescription_id",
+        "نیاز به ورود مجدد", "requires_login", "login_ok",
+        "401", "403", "TAMIN_N8N_USERNAME", "TAMIN_N8N_PASSWORD",
     ):
         assert token in code
 
@@ -134,6 +176,9 @@ def test_connections_build_the_intended_flow():
 
     trigger = by_id["form-trigger"]
     normalize = by_id["normalize-input"]
+    login = by_id["login-request"]
+    session = by_id["extract-session"]
+    login_ok = by_id["login-ok"]
     create = by_id["create-prescription"]
     check = by_id["created-ok"]
     evaluate = by_id["get-evaluation"]
@@ -141,7 +186,14 @@ def test_connections_build_the_intended_flow():
     show = by_id["show-result"]
 
     assert targets(trigger) == [normalize]
-    assert targets(normalize) == [create]
+    assert targets(normalize) == [login]
+    # خروجی ۰ پاسخ HTTP ورود، خروجی ۱ خطای اتصال ورود
+    assert targets(login, 0) == [session]
+    assert targets(login, 1) == [formatter]
+    assert targets(session) == [login_ok]
+    # ورود موفق -> ثبت نسخه؛ ورود ناموفق -> صفحهٔ نیاز به ورود مجدد
+    assert targets(login_ok, 0) == [create]
+    assert targets(login_ok, 1) == [formatter]
     # خروجی ۰ موفق (به IF) و خروجی ۱ خطای اتصال (به قالب‌بندی)
     assert targets(create, 0) == [check]
     assert targets(create, 1) == [formatter]

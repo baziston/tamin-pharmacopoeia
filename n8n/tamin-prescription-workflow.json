@@ -31,7 +31,7 @@
       "name": "فرم ورودی نسخه",
       "type": "n8n-nodes-base.formTrigger",
       "typeVersion": 2.2,
-      "position": [-980, 300],
+      "position": [-1180, 300],
       "webhookId": "6f1c1a9e-3b2f-4c70-9d2a-1f8e5c4b7a01",
       "notes": "فرم ورودی با فیلدهای اجباری کد ملی و کد رهگیری نسخه"
     },
@@ -40,15 +40,87 @@
         "jsCode": "function normalizeDigits(value) {\n  return String(value ?? \"\").replace(/[\\u06F0-\\u06F9\\u0660-\\u0669]/g, function (ch) {\n    const code = ch.charCodeAt(0);\n    if (code >= 0x06F0 && code <= 0x06F9) return String(code - 0x06F0);\n    return String(code - 0x0660);\n  });\n}\n\nconst input = $input.first().json || {};\nconst rawNational = input[\"کد ملی\"] ?? input.national_code ?? input[\"field-0\"] ?? \"\";\nconst rawTracking = input[\"کد رهگیری نسخه\"] ?? input.prescription_tracking_code ?? input.tracking_code ?? input[\"field-1\"] ?? \"\";\n\nreturn [\n  {\n    json: {\n      national_code: normalizeDigits(rawNational).trim(),\n      tracking_code: normalizeDigits(rawTracking).trim(),\n      submitted_at: input.submittedAt || null\n    }\n  }\n];"
       },
       "id": "normalize-input",
-      "name": "تبدیل ارقام و آماده‌سازی",
+      "name": "تبدیل ارقام ورودی",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [-760, 300]
+      "position": [-960, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.TAMIN_API_URL || 'http://localhost:8000').replace(/\\/+$/, '') }}/api/v1/auth/login",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ username: $env.TAMIN_N8N_USERNAME || '', password: $env.TAMIN_N8N_PASSWORD || '' }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "login-request",
+      "name": "ورود به سرویس",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-720, 300],
+      "onError": "continueErrorOutput",
+      "notes": "ورود با TAMIN_N8N_USERNAME و TAMIN_N8N_PASSWORD از متغیرهای محیطی n8n"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json || {};\nconst formData = $('تبدیل ارقام ورودی').first().json || {};\nconst status = Number(input.statusCode || 0);\nconst body = (input.body && typeof input.body === \"object\") ? input.body : {};\nconst headers = (input.headers && typeof input.headers === \"object\") ? input.headers : {};\n\nlet setCookie = \"\";\nObject.keys(headers).forEach(function (key) {\n  if (key.toLowerCase() === \"set-cookie\") setCookie = headers[key];\n});\nif (Array.isArray(setCookie)) setCookie = setCookie.join(\"; \");\nconst match = String(setCookie || \"\").match(/(?:^|[;,]\\s*)tamin_session=([^;,\\s]+)/);\nconst cookieValue = match ? match[1] : \"\";\nconst loginOk = status === 200 && Boolean(cookieValue) && Boolean(body.user);\n\nif (loginOk) {\n  return [{ json: {\n    login_ok: true,\n    cookie_header: \"tamin_session=\" + cookieValue,\n    national_code: formData.national_code || \"\",\n    tracking_code: formData.tracking_code || \"\"\n  } }];\n}\n\nlet detail = body.detail;\nif (typeof detail !== \"string\" || !detail.trim()) {\n  detail = \"ورود به سرویس ناموفق بود یا نام کاربری و رمز عبور تنظیم نشده است.\";\n}\nreturn [{ json: {\n  login_ok: false,\n  requires_login: true,\n  status_code: status,\n  error_detail: detail,\n  national_code: formData.national_code || \"\",\n  tracking_code: formData.tracking_code || \"\"\n} }];"
+      },
+      "id": "extract-session",
+      "name": "استخراج نشست",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ String($json.login_ok) }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "login-ok",
+      "name": "ورود موفق بود؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [-240, 300]
     },
     {
       "parameters": {
         "method": "POST",
         "url": "={{ ($env.TAMIN_API_URL || 'http://localhost:8000').replace(/\\/+$/, '') }}/api/v1/prescriptions",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Cookie",
+              "value": "={{ $json.cookie_header }}"
+            }
+          ]
+        },
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
@@ -66,9 +138,9 @@
       "name": "ثبت نسخه در سرویس",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [-520, 300],
+      "position": [0, 180],
       "onError": "continueErrorOutput",
-      "notes": "فراخوانی POST /api/v1/prescriptions"
+      "notes": "فراخوانی POST /api/v1/prescriptions با کوکی نشست"
     },
     {
       "parameters": {
@@ -95,12 +167,22 @@
       "name": "ثبت موفق بود؟",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [-260, 300]
+      "position": [240, 180]
     },
     {
       "parameters": {
         "method": "GET",
         "url": "={{ ($env.TAMIN_API_URL || 'http://localhost:8000').replace(/\\/+$/, '') }}/api/v1/prescriptions/{{ $json.body.id }}/evaluation",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Cookie",
+              "value": "={{ $('استخراج نشست').first().json.cookie_header }}"
+            }
+          ]
+        },
         "options": {
           "response": {
             "response": {
@@ -114,19 +196,19 @@
       "name": "دریافت ارزیابی نسخه",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [0, 180],
+      "position": [480, 60],
       "onError": "continueErrorOutput",
-      "notes": "فراخوانی GET /api/v1/prescriptions/{id}/evaluation"
+      "notes": "فراخوانی GET /api/v1/prescriptions/{id}/evaluation با کوکی نشست"
     },
     {
       "parameters": {
-        "jsCode": "function escapeHtml(value) {\n  return String(value ?? \"\")\n    .replace(/&/g, \"&amp;\")\n    .replace(/</g, \"&lt;\")\n    .replace(/>/g, \"&gt;\")\n    .replace(/\"/g, \"&quot;\")\n    .replace(/'/g, \"&#39;\");\n}\n\nfunction toPersianDigits(text) {\n  const fa = \"۰۱۲۳۴۵۶۷۸۹\";\n  return String(text).replace(/\\d/g, function (d) { return fa[Number(d)]; });\n}\n\nfunction formatRial(value) {\n  if (value === null || value === undefined) return \"نامشخص\";\n  const n = Number(value);\n  if (!isFinite(n)) return String(value);\n  const grouped = Math.round(n).toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, \"٬\");\n  return toPersianDigits(grouped) + \" ریال\";\n}\n\nfunction getBaseUrl() {\n  let url = \"http://localhost:8000\";\n  try {\n    if (typeof $env !== \"undefined\" && $env && $env.TAMIN_API_URL) {\n      url = $env.TAMIN_API_URL;\n    }\n  } catch (e) {}\n  return String(url).replace(/\\/+$/, \"\");\n}\n\nfunction renderPage(title, inner, accent) {\n  return \"<!doctype html>\\n<html lang=\\\"fa\\\" dir=\\\"rtl\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1\\\">\\n<title>\" + escapeHtml(title) + \"</title>\\n<style>\\nbody{margin:0;background:#f5f7f9;color:#1f2933;font-family:Vazirmatn,'Segoe UI',Tahoma,sans-serif;line-height:1.9;padding:24px}\\n.card{max-width:560px;margin:24px auto;background:#fff;border:1px solid #d5dce3;border-radius:14px;padding:24px;box-shadow:0 6px 24px rgba(31,41,51,.08)}\\nh1{font-size:20px;margin:0 0 12px;color:\" + (accent || \"#1f2933\") + \"}\\n.row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #eef1f4}\\n.row:last-child{border-bottom:0}\\n.label{color:#5f6b76;font-size:14px}\\n.value{font-weight:700}\\n.amount{font-size:22px;font-weight:800;color:#0f6b5c;margin:14px 0;padding:12px 14px;border-radius:10px;background:#e6f4ea}\\na.btn{display:inline-block;margin-top:16px;background:#0f6b5c;color:#fff;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:10px}\\np{margin:8px 0}\\n.error{background:#fdecea;color:#8c1d18;padding:10px 12px;border-radius:10px}\\n.note{color:#5f6b76;font-size:13px}\\ncode{direction:ltr;unicode-bidi:embed;background:#eef1f4;padding:2px 5px;border-radius:5px;font-size:12px}\\n</style>\\n</head>\\n<body><div class=\\\"card\\\">\" + inner + \"</div></body>\\n</html>\";\n}\n\nconst item = $input.first().json || {};\nconst statusCode = Number(item.statusCode || 0);\nconst body = (item.body && typeof item.body === \"object\") ? item.body : {};\nconst baseUrl = getBaseUrl();\n\nlet transportMessage = \"\";\nif (item.error !== undefined && item.error !== null) {\n  if (typeof item.error === \"string\") transportMessage = item.error;\n  else if (item.error.message) transportMessage = String(item.error.message);\n  else transportMessage = JSON.stringify(item.error);\n}\n\nif (body.prescription_id !== undefined && body.prescription_id !== null && (statusCode === 0 || (statusCode >= 200 && statusCode < 300))) {\n  const items = Array.isArray(body.items) ? body.items : [];\n  const summary = body.supplementary_summary || {};\n  const finalShare = summary.total_final_patient_share_rial;\n  const pageUrl = baseUrl + \"/prescriptions/\" + body.prescription_id;\n  let inner = \"<h1>نسخه ثبت شد</h1>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">وضعیت نسخه</span><span class=\\\"value\\\">\" + escapeHtml(body.status_label || body.status || \"—\") + \"</span></div>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">شمارهٔ نسخه</span><span class=\\\"value\\\">\" + escapeHtml(body.prescription_id) + \"</span></div>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">کد رهگیری</span><span class=\\\"value\\\">\" + escapeHtml(body.tracking_code || \"—\") + \"</span></div>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">تعداد اقلام</span><span class=\\\"value\\\">\" + toPersianDigits(items.length) + \"</span></div>\";\n  inner += \"<div class=\\\"amount\\\">سهم نهایی بیمار: \" + formatRial(finalShare) + \"</div>\";\n  if (items.length === 0) {\n    inner += \"<p class=\\\"note\\\">هنوز قلم دارویی برای این نسخه ثبت نشده است؛ در صفحهٔ نسخه می‌توانید دارو اضافه کنید.</p>\";\n  }\n  inner += \"<a class=\\\"btn\\\" href=\\\"\" + escapeHtml(pageUrl) + \"\\\" target=\\\"_blank\\\" rel=\\\"noopener\\\">مشاهدهٔ صفحهٔ نسخه</a>\";\n  return [{ json: { result_html: renderPage(\"نسخه ثبت شد\", inner, \"#0f6b5c\"), prescription_id: body.prescription_id, final_patient_share_rial: finalShare, page_url: pageUrl } }];\n}\n\nif (body.detail !== undefined || (statusCode >= 400 && statusCode < 500)) {\n  let detail = body.detail;\n  if (Array.isArray(detail)) {\n    detail = detail.map(function (entry) { return entry && entry.msg ? entry.msg : JSON.stringify(entry); }).join(\"؛ \");\n  }\n  if (typeof detail !== \"string\" || !detail.trim()) detail = \"اطلاعات واردشده نامعتبر است.\";\n  const title = statusCode === 422 ? \"خطای اعتبارسنجی نسخه\" : \"خطا در سرویس نسخه\";\n  let inner = \"<h1>\" + escapeHtml(title) + \"</h1>\";\n  inner += \"<div class=\\\"error\\\">\" + escapeHtml(detail) + \"</div>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">کد وضعیت سرویس</span><span class=\\\"value\\\">\" + toPersianDigits(statusCode || \"—\") + \"</span></div>\";\n  inner += \"<p class=\\\"note\\\">اطلاعات را اصلاح کنید و فرم را دوباره ارسال کنید.</p>\";\n  return [{ json: { result_html: renderPage(title, inner, \"#8c1d18\"), status_code: statusCode, error_detail: detail } }];\n}\n\nlet detail = transportMessage || (item.message ? String(item.message) : \"\") || (statusCode ? \"کد وضعیت سرویس: \" + statusCode : \"اتصال به سرویس برقرار نشد.\");\nlet inner = \"<h1>خطای اتصال به سرویس</h1>\";\ninner += \"<div class=\\\"error\\\">\" + escapeHtml(detail) + \"</div>\";\ninner += \"<p class=\\\"note\\\">از روشن بودن سرویس و درست بودن آدرس <code>\" + escapeHtml(baseUrl) + \"</code> مطمئن شوید (متغیر محیطی <code>TAMIN_API_URL</code>) و سپس دوباره تلاش کنید.</p>\";\nreturn [{ json: { result_html: renderPage(\"خطای اتصال\", inner, \"#8c1d18\"), status_code: statusCode, error: detail } }];"
+        "jsCode": "function escapeHtml(value) {\n  return String(value ?? \"\")\n    .replace(/&/g, \"&amp;\")\n    .replace(/</g, \"&lt;\")\n    .replace(/>/g, \"&gt;\")\n    .replace(/\"/g, \"&quot;\")\n    .replace(/'/g, \"&#39;\");\n}\n\nfunction toPersianDigits(text) {\n  const fa = \"۰۱۲۳۴۵۶۷۸۹\";\n  return String(text).replace(/\\d/g, function (d) { return fa[Number(d)]; });\n}\n\nfunction formatRial(value) {\n  if (value === null || value === undefined) return \"نامشخص\";\n  const n = Number(value);\n  if (!isFinite(n)) return String(value);\n  const grouped = Math.round(n).toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, \"٬\");\n  return toPersianDigits(grouped) + \" ریال\";\n}\n\nfunction getBaseUrl() {\n  let url = \"http://localhost:8000\";\n  try {\n    if (typeof $env !== \"undefined\" && $env && $env.TAMIN_API_URL) {\n      url = $env.TAMIN_API_URL;\n    }\n  } catch (e) {}\n  return String(url).replace(/\\/+$/, \"\");\n}\n\nfunction renderPage(title, inner, accent) {\n  return \"<!doctype html>\\n<html lang=\\\"fa\\\" dir=\\\"rtl\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1\\\">\\n<title>\" + escapeHtml(title) + \"</title>\\n<style>\\nbody{margin:0;background:#f5f7f9;color:#1f2933;font-family:Vazirmatn,'Segoe UI',Tahoma,sans-serif;line-height:1.9;padding:24px}\\n.card{max-width:560px;margin:24px auto;background:#fff;border:1px solid #d5dce3;border-radius:14px;padding:24px;box-shadow:0 6px 24px rgba(31,41,51,.08)}\\nh1{font-size:20px;margin:0 0 12px;color:\" + (accent || \"#1f2933\") + \"}\\n.row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #eef1f4}\\n.row:last-child{border-bottom:0}\\n.label{color:#5f6b76;font-size:14px}\\n.value{font-weight:700}\\n.amount{font-size:22px;font-weight:800;color:#0f6b5c;margin:14px 0;padding:12px 14px;border-radius:10px;background:#e6f4ea}\\na.btn{display:inline-block;margin-top:16px;background:#0f6b5c;color:#fff;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:10px}\\np{margin:8px 0}\\n.error{background:#fdecea;color:#8c1d18;padding:10px 12px;border-radius:10px}\\n.note{color:#5f6b76;font-size:13px}\\ncode{direction:ltr;unicode-bidi:embed;background:#eef1f4;padding:2px 5px;border-radius:5px;font-size:12px}\\n</style>\\n</head>\\n<body><div class=\\\"card\\\">\" + inner + \"</div></body>\\n</html>\";\n}\n\nfunction renderNeedLogin(detail, statusCode) {\n  let inner = \"<h1>نیاز به ورود مجدد</h1>\";\n  inner += \"<div class=\\\"error\\\">\" + escapeHtml(detail || \"نشست معتبر نیست یا نام کاربری و رمز عبور درست نیست.\") + \"</div>\";\n  if (statusCode) {\n    inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">کد وضعیت سرویس</span><span class=\\\"value\\\">\" + toPersianDigits(statusCode) + \"</span></div>\";\n  }\n  inner += \"<p class=\\\"note\\\">لطفاً نام کاربری و رمز عبور تنظیم‌شده در متغیرهای محیطی n8n (TAMIN_N8N_USERNAME و TAMIN_N8N_PASSWORD) را بررسی کنید و دوباره تلاش کنید.</p>\";\n  return renderPage(\"نیاز به ورود مجدد\", inner, \"#8c1d18\");\n}\n\nconst item = $input.first().json || {};\nconst statusCode = Number(item.statusCode || 0);\nconst body = (item.body && typeof item.body === \"object\") ? item.body : {};\nconst baseUrl = getBaseUrl();\n\nlet transportMessage = \"\";\nif (item.error !== undefined && item.error !== null) {\n  if (typeof item.error === \"string\") transportMessage = item.error;\n  else if (item.error.message) transportMessage = String(item.error.message);\n  else transportMessage = JSON.stringify(item.error);\n}\n\nif (item.requires_login === true || item.login_ok === false) {\n  const loginStatus = statusCode || Number(item.status_code || 0);\n  const detail = item.error_detail || body.detail || transportMessage || \"\";\n  return [{ json: { result_html: renderNeedLogin(detail, loginStatus), requires_login: true, status_code: loginStatus } }];\n}\n\nif (statusCode === 401 || statusCode === 403) {\n  const detail = body.detail || transportMessage || \"\";\n  return [{ json: { result_html: renderNeedLogin(detail, statusCode), requires_login: true, status_code: statusCode } }];\n}\n\nif (body.prescription_id !== undefined && body.prescription_id !== null && (statusCode === 0 || (statusCode >= 200 && statusCode < 300))) {\n  const items = Array.isArray(body.items) ? body.items : [];\n  const summary = body.supplementary_summary || {};\n  const finalShare = summary.total_final_patient_share_rial;\n  const pageUrl = baseUrl + \"/prescriptions/\" + body.prescription_id;\n  let inner = \"<h1>نسخه ثبت شد</h1>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">وضعیت نسخه</span><span class=\\\"value\\\">\" + escapeHtml(body.status_label || body.status || \"—\") + \"</span></div>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">شمارهٔ نسخه</span><span class=\\\"value\\\">\" + escapeHtml(body.prescription_id) + \"</span></div>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">کد رهگیری</span><span class=\\\"value\\\">\" + escapeHtml(body.tracking_code || \"—\") + \"</span></div>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">تعداد اقلام</span><span class=\\\"value\\\">\" + toPersianDigits(items.length) + \"</span></div>\";\n  inner += \"<div class=\\\"amount\\\">سهم نهایی بیمار: \" + formatRial(finalShare) + \"</div>\";\n  if (items.length === 0) {\n    inner += \"<p class=\\\"note\\\">هنوز قلم دارویی برای این نسخه ثبت نشده است؛ در صفحهٔ نسخه می‌توانید دارو اضافه کنید.</p>\";\n  }\n  inner += \"<a class=\\\"btn\\\" href=\\\"\" + escapeHtml(pageUrl) + \"\\\" target=\\\"_blank\\\" rel=\\\"noopener\\\">مشاهدهٔ صفحهٔ نسخه</a>\";\n  return [{ json: { result_html: renderPage(\"نسخه ثبت شد\", inner, \"#0f6b5c\"), prescription_id: body.prescription_id, final_patient_share_rial: finalShare, page_url: pageUrl } }];\n}\n\nif (body.detail !== undefined || (statusCode >= 400 && statusCode < 500)) {\n  let detail = body.detail;\n  if (Array.isArray(detail)) {\n    detail = detail.map(function (entry) { return entry && entry.msg ? entry.msg : JSON.stringify(entry); }).join(\"؛ \");\n  }\n  if (typeof detail !== \"string\" || !detail.trim()) detail = \"اطلاعات واردشده نامعتبر است.\";\n  const title = statusCode === 422 ? \"خطای اعتبارسنجی نسخه\" : \"خطا در سرویس نسخه\";\n  let inner = \"<h1>\" + escapeHtml(title) + \"</h1>\";\n  inner += \"<div class=\\\"error\\\">\" + escapeHtml(detail) + \"</div>\";\n  inner += \"<div class=\\\"row\\\"><span class=\\\"label\\\">کد وضعیت سرویس</span><span class=\\\"value\\\">\" + toPersianDigits(statusCode || \"—\") + \"</span></div>\";\n  inner += \"<p class=\\\"note\\\">اطلاعات را اصلاح کنید و فرم را دوباره ارسال کنید.</p>\";\n  return [{ json: { result_html: renderPage(title, inner, \"#8c1d18\"), status_code: statusCode, error_detail: detail } }];\n}\n\nlet detail = transportMessage || (item.message ? String(item.message) : \"\") || (statusCode ? \"کد وضعیت سرویس: \" + statusCode : \"اتصال به سرویس برقرار نشد.\");\nlet inner = \"<h1>خطای اتصال به سرویس</h1>\";\ninner += \"<div class=\\\"error\\\">\" + escapeHtml(detail) + \"</div>\";\ninner += \"<p class=\\\"note\\\">از روشن بودن سرویس و درست بودن آدرس <code>\" + escapeHtml(baseUrl) + \"</code> مطمئن شوید (متغیر محیطی <code>TAMIN_API_URL</code>) و سپس دوباره تلاش کنید.</p>\";\nreturn [{ json: { result_html: renderPage(\"خطای اتصال\", inner, \"#8c1d18\"), status_code: statusCode, error: detail } }];"
       },
       "id": "format-outcome",
       "name": "قالب‌بندی نتیجه",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [260, 300]
+      "position": [720, 300]
     },
     {
       "parameters": {
@@ -139,21 +221,21 @@
       "name": "نمایش نتیجه به کاربر",
       "type": "n8n-nodes-base.form",
       "typeVersion": 1,
-      "position": [520, 300],
+      "position": [980, 300],
       "webhookId": "6f1c1a9e-3b2f-4c70-9d2a-1f8e5c4b7a02"
     },
     {
       "parameters": {
-        "content": "## راه‌اندازی روند نسخه\n\n۱) سرویس FastAPI را روی آدرس قابل دسترس برای n8n اجرا کنید (مثلاً `http://localhost:8000` یا داخل Docker: `http://host.docker.internal:8000`).\n۲) متغیر محیطی `TAMIN_API_URL` را برای n8n تنظیم کنید؛ مقدار پیش‌فرض `http://localhost:8000` است.\n۳) این Workflow را با **Import from File** وارد و Publish کنید.\n۴) فرم را از Production URL گره فرم باز کنید؛ با کد ملی معتبر و کد رهگیری، نسخه ثبت و نتیجه نمایش داده می‌شود.\n\nمسیر: فرم → تبدیل ارقام فارسی/عربی → `POST /api/v1/prescriptions` → (اگر ۲۰۱) `GET /api/v1/prescriptions/{id}/evaluation` → نمایش خلاصه، سهم نهایی بیمار و لینک صفحهٔ نسخه. خطای ۴۲۲ و خطای اتصال صفحهٔ پیام فارسی جدا دارند.",
-        "height": 380,
-        "width": 460,
+        "content": "## راه‌اندازی روند نسخه\n\n۱) سرویس FastAPI را روی آدرس قابل دسترس برای n8n اجرا کنید (مثلاً `http://localhost:8000` یا داخل Docker: `http://host.docker.internal:8000`).\n۲) متغیرهای محیطی n8n را تنظیم کنید: `TAMIN_API_URL`، `TAMIN_N8N_USERNAME` و `TAMIN_N8N_PASSWORD` (نام کاربری و رمز یک حساب معتبر سامانه؛ در فایل ورکفلو ذخیره نمی‌شوند).\n۳) این Workflow را با **Import from File** وارد و Publish کنید.\n۴) فرم را از Production URL گره فرم باز کنید؛ با کد ملی معتبر و کد رهگیری، نسخه ثبت و نتیجه نمایش داده می‌شود.\n\nمسیر: فرم → تبدیل ارقام → ورود (`POST /api/v1/auth/login`) و استخراج کوکی `tamin_session` → `POST /api/v1/prescriptions` با هدر Cookie → (اگر ۲۰۱) `GET /api/v1/prescriptions/{id}/evaluation` با هدر Cookie → نمایش خلاصه، سهم نهایی بیمار و لینک صفحهٔ نسخه. خطای ۴۲۲ صفحهٔ اعتبارسنجی، خطای ۴۰۱/۴۰۳ صفحهٔ «نیاز به ورود مجدد» و خطای اتصال صفحهٔ جدا دارد.",
+        "height": 420,
+        "width": 480,
         "color": 4
       },
       "id": "setup-note",
       "name": "راهنمای راه‌اندازی",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
-      "position": [-1020, -240]
+      "position": [-1220, -280]
     }
   ],
   "connections": {
@@ -161,18 +243,65 @@
       "main": [
         [
           {
-            "node": "تبدیل ارقام و آماده‌سازی",
+            "node": "تبدیل ارقام ورودی",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "تبدیل ارقام و آماده‌سازی": {
+    "تبدیل ارقام ورودی": {
+      "main": [
+        [
+          {
+            "node": "ورود به سرویس",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ورود به سرویس": {
+      "main": [
+        [
+          {
+            "node": "استخراج نشست",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "قالب‌بندی نتیجه",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "استخراج نشست": {
+      "main": [
+        [
+          {
+            "node": "ورود موفق بود؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ورود موفق بود؟": {
       "main": [
         [
           {
             "node": "ثبت نسخه در سرویس",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "قالب‌بندی نتیجه",
             "type": "main",
             "index": 0
           }
