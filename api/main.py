@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 from contextlib import asynccontextmanager
@@ -1781,6 +1783,73 @@ def prescriptions_report(
         Query(description="فیلتر وضعیت نسخه"),
     ] = None,
 ):
+    return _build_prescription_report(session, date_from, date_to, status)
+
+
+@app.get(
+    "/api/v1/reports/prescriptions.csv",
+    summary="خروجی CSV گزارش روزانهٔ نسخه‌ها و سهم بیمار (UTF-8 با BOM)",
+)
+def prescriptions_report_csv(
+    session: DbSession,
+    date_from: Annotated[
+        str | None,
+        Query(alias="from", description="از تاریخ (YYYY-MM-DD)"),
+    ] = None,
+    date_to: Annotated[
+        str | None,
+        Query(alias="to", description="تا تاریخ (YYYY-MM-DD)"),
+    ] = None,
+    status: Annotated[
+        str | None,
+        Query(description="فیلتر وضعیت نسخه"),
+    ] = None,
+):
+    report = _build_prescription_report(session, date_from, date_to, status)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "شمارهٔ نسخه",
+        "تاریخ ثبت",
+        "تعداد اقلام",
+        "وضعیت",
+        "جمع سهم بیمهٔ پایه",
+        "جمع سهم بیمهٔ تکمیلی",
+        "سهم نهایی بیمار",
+    ])
+    for row in report.items:
+        writer.writerow([
+            row.prescription_id,
+            row.created_at,
+            row.item_count,
+            row.status_label,
+            _csv_amount(row.total_base_patient_share_rial),
+            _csv_amount(row.total_supplementary_rial),
+            _csv_amount(row.total_final_patient_share_rial),
+        ])
+    payload = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+    return Response(
+        content=payload,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition":
+                'attachment; filename="prescriptions-report.csv"',
+        },
+    )
+
+
+def _csv_amount(value: Decimal | None) -> str:
+    if value is None:
+        return "نامشخص"
+    return str(value)
+
+
+def _build_prescription_report(
+    session: Session,
+    date_from: str | None,
+    date_to: str | None,
+    status: str | None,
+) -> PrescriptionReportOut:
     from_date = _parse_report_date(date_from, "تاریخ شروع")
     to_date = _parse_report_date(date_to, "تاریخ پایان")
     if from_date and to_date and from_date > to_date:

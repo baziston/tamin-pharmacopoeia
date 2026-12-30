@@ -1,6 +1,8 @@
 """تست‌های گزارش روزانهٔ نسخه‌ها و سهم بیمار."""
 from __future__ import annotations
 
+import csv
+import io
 import sqlite3
 import sys
 from decimal import Decimal
@@ -85,18 +87,20 @@ def test_reports_page_requires_login_and_layout(client):
     assert r.status_code == 303
     assert r.headers["location"] == "/login"
     assert anon.get("/api/v1/reports/prescriptions").status_code == 401
+    assert anon.get("/api/v1/reports/prescriptions.csv").status_code == 401
 
     html = c.get("/reports").text
     assert 'dir="rtl"' in html and 'lang="fa"' in html
     for label in (
         "گزارش روزانهٔ نسخه‌ها و سهم بیمار",
-        "از تاریخ", "تا تاریخ", "وضعیت", "نمایش گزارش",
+        "از تاریخ", "تا تاریخ", "وضعیت", "نمایش گزارش", "دریافت CSV",
         "تعداد نسخه‌ها", "جمع سهم نهایی بیمار", "جمع سهم تکمیلی",
         "جمع سهم بیمار بیمهٔ پایه", "جمع سهم بیمهٔ تکمیلی",
         "سهم نهایی بیمار", "موردی در این بازه نبود",
     ):
         assert label in html
     assert "/api/v1/reports/prescriptions" in html
+    assert "/api/v1/reports/prescriptions.csv" in html
     assert "/prescriptions/" in html
     assert '<script src="/auth-bar.js"></script>' in html
     assert "کد ملی" not in html
@@ -238,3 +242,112 @@ def test_operator_can_view_reports(client):
     assert login.status_code == 200
     assert operator.get("/reports").status_code == 200
     assert operator.get("/api/v1/reports/prescriptions").status_code == 200
+    assert operator.get("/api/v1/reports/prescriptions.csv").status_code == 200
+
+
+def test_report_csv_download_has_bom_headers_and_safe_columns(client):
+    c, db = client
+    p1 = _new_prescription(c, "TRK-CSV-1")
+    _add_item(c, p1, "1")
+    p2 = _new_prescription(c, "TRK-CSV-2")
+    _add_item(c, p2, "3")
+    p3 = _new_prescription(c, "TRK-CSV-3")
+    missing_item = c.post(f"/api/v1/prescriptions/{p3}/items", json={
+        "drug_code": "99999", "quantity": "1", "is_electronic": True,
+    })
+    assert missing_item.status_code == 201
+    contract = c.post("/api/v1/supplementary-contracts", json={
+        "name": "قرارداد CSV", "insurer": "Rasa TPA",
+        "coverage_cap_rial": 500000, "franchise_percent": "30",
+        "excluded_drug_codes": [],
+    })
+    assert contract.status_code == 201
+    assigned = c.put(
+        f"/api/v1/prescriptions/{p2}/supplementary-contract",
+        json={"contract_id": contract.json()["id"]},
+    )
+    assert assigned.status_code == 200
+
+    _set_db(db, p1, created_at="2026-01-10T10:00:00+00:00")
+    _set_db(db, p2, created_at="2026-01-11T10:00:00+00:00")
+    _set_db(db, p3, created_at="2026-01-12T10:00:00+00:00")
+
+    response = c.get("/api/v1/reports/prescriptions.csv")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/csv")
+    disposition = response.headers["content-disposition"]
+    assert "attachment" in disposition and ".csv" in disposition
+    assert response.content.startswith(b"\xef\xbb\xbf")
+
+    text = response.content.decode("utf-8-sig")
+    assert VALID_NATIONAL_CODE not in text
+    for tracking in ("TRK-CSV-1", "TRK-CSV-2", "TRK-CSV-3"):
+        assert tracking not in text
+
+    rows = list(csv.reader(io.StringIO(text)))
+    assert rows[0] == [
+        "شمارهٔ نسخه", "تاریخ ثبت", "تعداد اقلام", "وضعیت",
+        "جمع سهم بیمهٔ پایه", "جمع سهم بیمهٔ تکمیلی", "سهم نهایی بیمار",
+    ]
+    by_id = {row[0]: row for row in rows[1:]}
+    assert list(by_id) == [str(p3), str(p2), str(p1)]
+
+    row3 = by_id[str(p3)]
+    assert row3[1] == "2026-01-12T10:00:00+00:00"
+    assert row3[2] == "1"
+    assert row3[3] == "در انتظار دریافت"
+    assert row3[4:] == ["نامشخص", "نامشخص", "نامشخص"]
+
+    row2 = by_id[str(p2)]
+    assert row2[2] == "1"
+    assert row2[3] == "در انتظار دریافت"
+    assert D(row2[4]) == Decimal("17493")
+    assert D(row2[5]) == Decimal("12245")
+    assert D(row2[6]) == Decimal("5248")
+
+    row1 = by_id[str(p1)]
+    assert row1[1] == "2026-01-10T10:00:00+00:00"
+    assert D(row1[4]) == Decimal("5831")
+    assert D(row1[5]) == Decimal("0")
+    assert D(row1[6]) == Decimal("5831")
+
+
+def test_report_csv_applies_filters_and_validates_like_report(client):
+    c, db = client
+    p1 = _new_prescription(c, "TRK-CSV-F1")
+    p2 = _new_prescription(c, "TRK-CSV-F2")
+    _set_db(db, p1, created_at="2026-01-10T10:00:00+00:00",
+            status="pending_retrieval")
+    _set_db(db, p2, created_at="2026-01-11T10:00:00+00:00",
+            status="awaiting_manual")
+
+    ranged = c.get("/api/v1/reports/prescriptions.csv",
+                   params={"from": "2026-01-11", "to": "2026-01-11"})
+    assert ranged.status_code == 200
+    rows = list(csv.reader(io.StringIO(ranged.content.decode("utf-8-sig"))))
+    assert [row[0] for row in rows[1:]] == [str(p2)]
+
+    by_status = c.get("/api/v1/reports/prescriptions.csv",
+                      params={"status": "awaiting_manual"})
+    assert by_status.status_code == 200
+    rows = list(csv.reader(io.StringIO(by_status.content.decode("utf-8-sig"))))
+    assert [row[0] for row in rows[1:]] == [str(p2)]
+
+    empty = c.get("/api/v1/reports/prescriptions.csv",
+                  params={"from": "2030-01-01"})
+    assert empty.status_code == 200
+    rows = list(csv.reader(io.StringIO(empty.content.decode("utf-8-sig"))))
+    assert rows == [[
+        "شمارهٔ نسخه", "تاریخ ثبت", "تعداد اقلام", "وضعیت",
+        "جمع سهم بیمهٔ پایه", "جمع سهم بیمهٔ تکمیلی", "سهم نهایی بیمار",
+    ]]
+
+    for params, part in (
+        ({"from": "2026-13-40"}, "تاریخ شروع"),
+        ({"to": "not-a-date"}, "تاریخ پایان"),
+        ({"from": "2026-02-01", "to": "2026-01-01"}, "بعد از"),
+        ({"status": "unknown"}, "وضعیت"),
+    ):
+        bad = c.get("/api/v1/reports/prescriptions.csv", params=params)
+        assert bad.status_code == 422
+        assert part in bad.json()["detail"]

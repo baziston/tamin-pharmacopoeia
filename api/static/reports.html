@@ -44,7 +44,7 @@
   h1 { font-size: 21px; margin: 0; }
   h2 { font-size: 17px; margin: 0 0 14px; }
   a { color: var(--primary); font-weight: 600; }
-  form.filters { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 12px; align-items: end; }
+  form.filters { display: grid; grid-template-columns: 1fr 1fr 1fr auto auto; gap: 12px; align-items: end; }
   .field { display: flex; flex-direction: column; gap: 6px; }
   label { font-size: 14px; font-weight: 600; }
   input, select {
@@ -135,6 +135,7 @@
         </select>
       </div>
       <button type="submit" id="submit-btn">نمایش گزارش</button>
+      <button type="button" id="csv-btn">دریافت CSV</button>
     </form>
     <div id="report-message" class="result error" role="status" aria-live="polite" hidden></div>
   </section>
@@ -170,6 +171,7 @@
   var toInput = document.getElementById("to");
   var statusSelect = document.getElementById("status");
   var submitBtn = document.getElementById("submit-btn");
+  var csvBtn = document.getElementById("csv-btn");
   var messageBox = document.getElementById("report-message");
   var tableBox = document.getElementById("report-table");
   var summaryCount = document.getElementById("summary-count");
@@ -278,15 +280,19 @@
     tableBox.appendChild(table);
   }
 
-  function loadReport() {
-    messageBox.hidden = true;
-    submitBtn.disabled = true;
-
+  function buildQuery() {
     var params = new URLSearchParams();
     if (fromInput.value) params.set("from", fromInput.value);
     if (toInput.value) params.set("to", toInput.value);
     if (statusSelect.value) params.set("status", statusSelect.value);
-    var query = params.toString();
+    return params.toString();
+  }
+
+  function loadReport() {
+    messageBox.hidden = true;
+    submitBtn.disabled = true;
+
+    var query = buildQuery();
     var url = "/api/v1/reports/prescriptions" + (query ? "?" + query : "");
 
     fetch(url, { credentials: "same-origin" })
@@ -311,10 +317,47 @@
       .then(function () { submitBtn.disabled = false; });
   }
 
+  function downloadCsv() {
+    messageBox.hidden = true;
+    csvBtn.disabled = true;
+    var query = buildQuery();
+    var url = "/api/v1/reports/prescriptions.csv" + (query ? "?" + query : "");
+
+    fetch(url, { credentials: "same-origin" })
+      .then(function (res) {
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return null;
+        }
+        if (!res.ok) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            showError(typeof data.detail === "string"
+              ? data.detail : "دریافت خروجی CSV ناموفق بود.");
+          });
+        }
+        return res.blob().then(function (blob) {
+          var link = document.createElement("a");
+          var objectUrl = URL.createObjectURL(blob);
+          link.href = objectUrl;
+          link.download = "prescriptions-report.csv";
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
+        });
+      })
+      .catch(function () {
+        showError("ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+      })
+      .then(function () { csvBtn.disabled = false; });
+  }
+
   form.addEventListener("submit", function (event) {
     event.preventDefault();
     loadReport();
   });
+
+  csvBtn.addEventListener("click", downloadCsv);
 
   loadReport();
 })();
