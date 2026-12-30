@@ -359,7 +359,7 @@ def test_report_csv_applies_filters_and_validates_like_report(client):
 def test_report_tracking_code_search_partial_persian_and_filters(client):
     c, db = client
     p1 = _new_prescription(c, "TRK-ALPHA-123")
-    p2 = _new_prescription(c, "TRK-BETA-456")
+    p2 = _new_prescription(c, "TRK-BETA-789")
     p3 = _new_prescription(c, "۱۲۳۴۵۶")
     _set_db(db, p1, created_at="2026-01-10T10:00:00+00:00",
             status="awaiting_manual")
