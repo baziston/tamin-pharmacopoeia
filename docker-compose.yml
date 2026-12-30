@@ -52,6 +52,9 @@ services:
       TAMIN_ADMIN_FULL_NAME: ${TAMIN_ADMIN_FULL_NAME:-}
       TAMIN_SESSION_TTL_HOURS: ${TAMIN_SESSION_TTL_HOURS:-12}
       TAMIN_COOKIE_SECURE: ${TAMIN_COOKIE_SECURE:-}
+      TAMIN_TELEGRAM_BOT_TOKEN: ${TAMIN_TELEGRAM_BOT_TOKEN:-}
+      TAMIN_TELEGRAM_CHAT_ID: ${TAMIN_TELEGRAM_CHAT_ID:-}
+      TAMIN_PUBLIC_URL: ${TAMIN_PUBLIC_URL:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

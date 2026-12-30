@@ -49,6 +49,7 @@ from finance.supplementary import (
 )
 from rules.engine import (
     CHECK_TITLES,
+    HUMAN_REVIEW,
     STATUS_LABELS,
     aggregate_status,
     active_rules,
@@ -57,7 +58,7 @@ from rules.engine import (
 from rules.seed import ensure_default_rules
 from tamin_adapter.client import retrieve_prescription as fetch_tamin_prescription
 
-from . import audit_service, auth_service
+from . import audit_service, auth_service, telegram_notifier
 from .validation import normalize_digits, validate_national_code
 
 PRESCRIPTION_FORM = Path(__file__).resolve().parent / "static" / "prescription_new.html"
@@ -922,6 +923,17 @@ def _actor_kwargs(request: Request) -> dict:
     }
 
 
+def _notify_prescription_action(request: Request, prescription_id: int,
+                                status_label: str) -> None:
+    configured = (os.environ.get("TAMIN_PUBLIC_URL") or "").strip().rstrip("/")
+    base_url = configured or str(request.base_url).rstrip("/")
+    telegram_notifier.send_action_notification(
+        prescription_id,
+        status_label,
+        base_url=base_url,
+    )
+
+
 @app.get("/login", response_class=HTMLResponse, summary="صفحهٔ ورود کاربران")
 def login_page():
     return HTMLResponse(LOGIN_PAGE.read_text(encoding="utf-8"))
@@ -1294,6 +1306,7 @@ def list_rules(session: DbSession):
 def add_prescription_item(
     prescription_id: int,
     payload: PrescriptionItemCreate,
+    request: Request,
     session: DbSession,
 ):
     prescription = session.get(Prescription, prescription_id)
@@ -1321,7 +1334,12 @@ def add_prescription_item(
     session.refresh(item)
 
     evaluation = _prescription_evaluation(session, prescription)
-    return next(entry for entry in evaluation.items if entry.id == item.id)
+    entry = next(entry for entry in evaluation.items if entry.id == item.id)
+    if entry.status == HUMAN_REVIEW:
+        _notify_prescription_action(
+            request, prescription_id, STATUS_LABELS[HUMAN_REVIEW]
+        )
+    return entry
 
 
 @app.post(
@@ -1445,7 +1463,21 @@ def retrieve_prescription_from_tamin(prescription_id: int, request: Request,
         **_actor_kwargs(request),
     )
     session.commit()
-    return _prescription_evaluation(session, prescription)
+    evaluation = _prescription_evaluation(session, prescription)
+    if outcome.status in {"awaiting_manual", "needs_session", "failed"}:
+        _notify_prescription_action(
+            request,
+            prescription.id,
+            PRESCRIPTION_STATUS_LABELS.get(prescription.status,
+                                           prescription.status),
+        )
+    elif outcome.status == "success" and any(
+        entry.status == HUMAN_REVIEW for entry in evaluation.items
+    ):
+        _notify_prescription_action(
+            request, prescription.id, STATUS_LABELS[HUMAN_REVIEW]
+        )
+    return evaluation
 
 
 @app.put(
