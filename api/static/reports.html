@@ -44,7 +44,7 @@
   h1 { font-size: 21px; margin: 0; }
   h2 { font-size: 17px; margin: 0 0 14px; }
   a { color: var(--primary); font-weight: 600; }
-  form.filters { display: grid; grid-template-columns: 1fr 1fr 1fr auto auto; gap: 12px; align-items: end; }
+  form.filters { display: grid; grid-template-columns: 1fr 1fr 1fr 1.2fr auto auto; gap: 12px; align-items: end; }
   .field { display: flex; flex-direction: column; gap: 6px; }
   label { font-size: 14px; font-weight: 600; }
   input, select {
@@ -134,6 +134,11 @@
           <option value="retrieval_failed">خطای دریافت</option>
         </select>
       </div>
+      <div class="field">
+        <label for="tracking_code">کد رهگیری</label>
+        <input id="tracking_code" type="text" autocomplete="off"
+               placeholder="بخشی از کد رهگیری نسخه">
+      </div>
       <button type="submit" id="submit-btn">نمایش گزارش</button>
       <button type="button" id="csv-btn">دریافت CSV</button>
     </form>
@@ -170,6 +175,7 @@
   var fromInput = document.getElementById("from");
   var toInput = document.getElementById("to");
   var statusSelect = document.getElementById("status");
+  var trackingInput = document.getElementById("tracking_code");
   var submitBtn = document.getElementById("submit-btn");
   var csvBtn = document.getElementById("csv-btn");
   var messageBox = document.getElementById("report-message");
@@ -285,6 +291,8 @@
     if (fromInput.value) params.set("from", fromInput.value);
     if (toInput.value) params.set("to", toInput.value);
     if (statusSelect.value) params.set("status", statusSelect.value);
+    var tracking = trackingInput.value.trim();
+    if (tracking) params.set("tracking_code", tracking);
     return params.toString();
   }
 

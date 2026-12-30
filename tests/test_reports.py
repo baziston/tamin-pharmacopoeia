@@ -93,14 +93,17 @@ def test_reports_page_requires_login_and_layout(client):
     assert 'dir="rtl"' in html and 'lang="fa"' in html
     for label in (
         "گزارش روزانهٔ نسخه‌ها و سهم بیمار",
-        "از تاریخ", "تا تاریخ", "وضعیت", "نمایش گزارش", "دریافت CSV",
+        "از تاریخ", "تا تاریخ", "وضعیت", "کد رهگیری", "نمایش گزارش",
+        "دریافت CSV",
         "تعداد نسخه‌ها", "جمع سهم نهایی بیمار", "جمع سهم تکمیلی",
         "جمع سهم بیمار بیمهٔ پایه", "جمع سهم بیمهٔ تکمیلی",
         "سهم نهایی بیمار", "موردی در این بازه نبود",
     ):
         assert label in html
+    assert 'id="tracking_code"' in html
     assert "/api/v1/reports/prescriptions" in html
     assert "/api/v1/reports/prescriptions.csv" in html
+    assert "tracking_code" in html
     assert "/prescriptions/" in html
     assert '<script src="/auth-bar.js"></script>' in html
     assert "کد ملی" not in html
@@ -351,3 +354,77 @@ def test_report_csv_applies_filters_and_validates_like_report(client):
         bad = c.get("/api/v1/reports/prescriptions.csv", params=params)
         assert bad.status_code == 422
         assert part in bad.json()["detail"]
+
+
+def test_report_tracking_code_search_partial_persian_and_filters(client):
+    c, db = client
+    p1 = _new_prescription(c, "TRK-ALPHA-123")
+    p2 = _new_prescription(c, "TRK-BETA-456")
+    p3 = _new_prescription(c, "۱۲۳۴۵۶")
+    _set_db(db, p1, created_at="2026-01-10T10:00:00+00:00",
+            status="awaiting_manual")
+    _set_db(db, p2, created_at="2026-01-11T10:00:00+00:00",
+            status="retrieved")
+    _set_db(db, p3, created_at="2026-01-12T10:00:00+00:00",
+            status="pending_retrieval")
+
+    partial = c.get("/api/v1/reports/prescriptions",
+                    params={"tracking_code": "ALPHA"})
+    assert partial.status_code == 200
+    body = partial.json()
+    assert [row["prescription_id"] for row in body["items"]] == [p1]
+    assert "national_code" not in body["items"][0]
+
+    lower = c.get("/api/v1/reports/prescriptions",
+                  params={"tracking_code": "alpha"})
+    assert [row["prescription_id"] for row in lower.json()["items"]] == [p1]
+
+    persian = c.get("/api/v1/reports/prescriptions",
+                    params={"tracking_code": "۴۵۶"})
+    assert [row["prescription_id"] for row in persian.json()["items"]] == [p3]
+
+    no_result = c.get("/api/v1/reports/prescriptions",
+                      params={"tracking_code": "NOPE"})
+    assert no_result.status_code == 200
+    assert no_result.json()["items"] == []
+    assert no_result.json()["summary"]["prescription_count"] == 0
+
+    combined_date = c.get("/api/v1/reports/prescriptions", params={
+        "tracking_code": "TRK-",
+        "from": "2026-01-10", "to": "2026-01-10",
+    })
+    assert [row["prescription_id"] for row in combined_date.json()["items"]] == [p1]
+
+    combined_status = c.get("/api/v1/reports/prescriptions", params={
+        "tracking_code": "TRK-", "status": "retrieved",
+    })
+    assert [row["prescription_id"] for row in combined_status.json()["items"]] == [p2]
+
+    combined_empty = c.get("/api/v1/reports/prescriptions", params={
+        "tracking_code": "TRK-", "status": "retrieved",
+        "from": "2026-01-10", "to": "2026-01-10",
+    })
+    assert combined_empty.json()["items"] == []
+
+    csv_response = c.get("/api/v1/reports/prescriptions.csv",
+                         params={"tracking_code": "ALPHA"})
+    assert csv_response.status_code == 200
+    csv_text = csv_response.content.decode("utf-8-sig")
+    rows = list(csv.reader(io.StringIO(csv_text)))
+    assert [row[0] for row in rows[1:]] == [str(p1)]
+    assert VALID_NATIONAL_CODE not in csv_text
+
+
+def test_report_tracking_code_escapes_like_wildcards(client):
+    c, _ = client
+    p1 = _new_prescription(c, "TRK-PLAIN-1")
+    p2 = _new_prescription(c, "TRK%PERCENT-2")
+
+    percent = c.get("/api/v1/reports/prescriptions",
+                    params={"tracking_code": "%"})
+    assert percent.status_code == 200
+    assert [row["prescription_id"] for row in percent.json()["items"]] == [p2]
+
+    plain = c.get("/api/v1/reports/prescriptions",
+                  params={"tracking_code": "TRK-"})
+    assert [row["prescription_id"] for row in plain.json()["items"]] == [p1]

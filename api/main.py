@@ -1782,8 +1782,13 @@ def prescriptions_report(
         str | None,
         Query(description="فیلتر وضعیت نسخه"),
     ] = None,
+    tracking_code: Annotated[
+        str | None,
+        Query(description="جست‌وجوی جزئی کد رهگیری (ارقام فارسی/عربی هم پذیرفته می‌شود)"),
+    ] = None,
 ):
-    return _build_prescription_report(session, date_from, date_to, status)
+    return _build_prescription_report(
+        session, date_from, date_to, status, tracking_code)
 
 
 @app.get(
@@ -1804,8 +1809,13 @@ def prescriptions_report_csv(
         str | None,
         Query(description="فیلتر وضعیت نسخه"),
     ] = None,
+    tracking_code: Annotated[
+        str | None,
+        Query(description="جست‌وجوی جزئی کد رهگیری (ارقام فارسی/عربی هم پذیرفته می‌شود)"),
+    ] = None,
 ):
-    report = _build_prescription_report(session, date_from, date_to, status)
+    report = _build_prescription_report(
+        session, date_from, date_to, status, tracking_code)
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow([
@@ -1849,6 +1859,7 @@ def _build_prescription_report(
     date_from: str | None,
     date_to: str | None,
     status: str | None,
+    tracking_code: str | None = None,
 ) -> PrescriptionReportOut:
     from_date = _parse_report_date(date_from, "تاریخ شروع")
     to_date = _parse_report_date(date_to, "تاریخ پایان")
@@ -1863,6 +1874,8 @@ def _build_prescription_report(
         raise HTTPException(status_code=422,
                             detail="وضعیت انتخاب‌شده معتبر نیست.")
 
+    tracking_filter = normalize_digits(tracking_code or "") or None
+
     conditions = []
     if from_date:
         conditions.append(Prescription.created_at >= f"{from_date}T00:00:00")
@@ -1871,6 +1884,12 @@ def _build_prescription_report(
         conditions.append(Prescription.created_at < f"{next_day}T00:00:00")
     if status_filter is not None:
         conditions.append(Prescription.status == status_filter)
+    if tracking_filter is not None:
+        escaped = (tracking_filter.replace("\\", "\\\\")
+                   .replace("%", "\\%").replace("_", "\\_"))
+        conditions.append(
+            Prescription.tracking_code.ilike(f"%{escaped}%", escape="\\")
+        )
 
     statement = select(Prescription)
     if conditions:
