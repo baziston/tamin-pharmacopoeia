@@ -44,6 +44,8 @@ _SQLITE_ADDED_COLUMNS = {
     "prescription_item": {
         "drug_name":
             "ALTER TABLE prescription_item ADD COLUMN drug_name VARCHAR(500)",
+        "barcode":
+            "ALTER TABLE prescription_item ADD COLUMN barcode VARCHAR(64)",
     },
 }
 

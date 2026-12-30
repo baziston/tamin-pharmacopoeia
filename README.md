@@ -162,6 +162,7 @@ uvicorn api.main:app --reload
 | `GET /prescriptions/{id}/print` | برگهٔ چاپی راست‌به‌چپ خلاصهٔ نسخه (A4) با جدول اقلام، سهم نهایی بیمار، هشدارها و دکمهٔ چاپ |
 | `POST /api/v1/prescriptions/{id}/items` | افزودن قلم دارویی (کد دارو، تعداد، نوع تجویز) و بررسی فوری آن |
 | `POST /api/v1/prescriptions/{id}/items/{item_id}/decision` | ثبت یا تغییر تصمیم انسانی («تأیید»/«رد») برای یک قلم با علت اختیاری |
+| `PUT /api/v1/prescriptions/{id}/items/{item_id}/barcode` | ثبت یا ویرایش بارکد اصالت یک قلم نسخه |
 | `GET /api/v1/prescriptions/{id}/evaluation` | فهرست اقلام نسخه همراه با نتیجهٔ هر بررسی، سهم پایه و سهم تکمیلی |
 | `POST /api/v1/prescriptions/{id}/retrieve` | دریافت نسخه از سامانهٔ تأمین اجتماعی، ذخیرهٔ پاسخ خام و ثبت اقلام برای ارزیابی |
 | `PUT /api/v1/prescriptions/{id}/supplementary-contract` | انتخاب یا حذف قرارداد بیمهٔ تکمیلی نسخه (`contract_id` یا `null`) |
@@ -191,6 +192,17 @@ uvicorn api.main:app --reload
 در فیلد `decision` هر قلم (شامل `decision`، `decision_label`، `reason`،
 `decided_by_name`، `decided_by_username`، `decided_at`) نمایش داده می‌شود.
 ثبت تصمیم برای هر کاربر دارای نشست معتبر (مسئول فنی یا اپراتور) مجاز است.
+
+**بارکد اصالت اقلام نسخه:** ستون `barcode` در جدول `prescription_item` (مهاجرت
+`alembic/versions/0009_item_barcode.py`) نگه‌داری می‌شود. در صفحهٔ نسخه کنار هر قلم
+کادر «بارکد اصالت» و دکمهٔ «ذخیرهٔ بارکد» قرار دارد که با
+`PUT /api/v1/prescriptions/{id}/items/{item_id}/barcode` (بدنه:
+`{"barcode": "..."}`) بارکد را ذخیره یا ویرایش می‌کند. بارکد پس از حذف فاصله‌های دو
+طرف و تبدیل ارقام فارسی/عربی نباید خالی باشد، حداکثر ۶۴ نویسه است و فقط می‌تواند
+شامل رقم، حرف لاتین، خط تیره یا زیرخط باشد؛ در غیر این صورت خطای `۴۲۲` با پیام
+فارسی برگردانده می‌شود. بارکد ثبت‌شده در خروجی ارزیابی قلم (فیلد `barcode` در
+`GET /api/v1/prescriptions/{id}/evaluation` و پاسخ افزودن/تغییر) و در ستون «بارکد
+اصالت» برگهٔ چاپ خلاصه نمایش داده می‌شود.
 
 **ورود کاربران و نشست امن:** جدول‌های `app_user` و `user_session` (مهاجرت
 `alembic/versions/0006_users_sessions.py`) برای احراز هویت استفاده می‌شوند. رمزها با

@@ -59,7 +59,7 @@ from rules.seed import ensure_default_rules
 from tamin_adapter.client import retrieve_prescription as fetch_tamin_prescription
 
 from . import audit_service, auth_service, telegram_notifier
-from .validation import normalize_digits, validate_national_code
+from .validation import normalize_digits, validate_barcode, validate_national_code
 
 PRESCRIPTION_FORM = Path(__file__).resolve().parent / "static" / "prescription_new.html"
 PRESCRIPTION_DETAIL = (Path(__file__).resolve().parent / "static"
@@ -356,6 +356,10 @@ class PrescriptionItemCreate(BaseModel):
     )
 
 
+class BarcodeIn(BaseModel):
+    barcode: str | None = Field(default=None, description="بارکد اصالت قلم دارویی")
+
+
 class CheckResultOut(BaseModel):
     check_type: str = Field(description="نوع بررسی")
     title: str = Field(description="عنوان فارسی بررسی")
@@ -451,6 +455,7 @@ class ItemEvaluationOut(BaseModel):
     id: int = Field(description="شناسه قلم نسخه")
     drug_code: str = Field(description="کد دارو")
     drug_name: str | None = Field(description="نام دارو در فارماکوپه")
+    barcode: str | None = Field(description="بارکد اصالت ثبت‌شده برای این قلم")
     quantity: float | None = Field(description="تعداد/مقدار تجویزشده")
     is_electronic: bool | None = Field(description="تجویز الکترونیک (خالی = نامشخص)")
     status: str = Field(description="وضعیت کلی قلم")
@@ -836,6 +841,7 @@ def _prescription_evaluation(session: Session,
             id=item.id,
             drug_code=item.drug_code,
             drug_name=drug.name if drug is not None else None,
+            barcode=item.barcode,
             quantity=float(item.quantity) if item.quantity is not None else None,
             is_electronic=item.is_electronic,
             status=status,
@@ -1340,6 +1346,36 @@ def add_prescription_item(
             request, prescription_id, STATUS_LABELS[HUMAN_REVIEW]
         )
     return entry
+
+
+@app.put(
+    "/api/v1/prescriptions/{prescription_id}/items/{item_id}/barcode",
+    response_model=PrescriptionEvaluationOut,
+    summary="ثبت یا ویرایش بارکد اصالت یک قلم نسخه",
+)
+def set_prescription_item_barcode(
+    prescription_id: int,
+    item_id: int,
+    payload: BarcodeIn,
+    session: DbSession,
+):
+    prescription = session.get(Prescription, prescription_id)
+    if prescription is None:
+        raise HTTPException(status_code=404, detail="نسخه‌ای با این شناسه پیدا نشد")
+
+    item = session.get(PrescriptionItem, item_id)
+    if item is None or item.prescription_id != prescription_id:
+        raise HTTPException(status_code=404,
+                            detail="قلم نسخه با این شناسه پیدا نشد.")
+
+    ok, barcode, message = validate_barcode(payload.barcode)
+    if not ok:
+        raise HTTPException(status_code=422, detail=message)
+
+    item.barcode = barcode
+    session.commit()
+    session.refresh(item)
+    return _prescription_evaluation(session, prescription)
 
 
 @app.post(

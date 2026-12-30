@@ -187,6 +187,7 @@ class PrescriptionItem(Base):
     )
     drug_code: Mapped[str] = mapped_column(String(64), nullable=False)
     drug_name: Mapped[str | None] = mapped_column(String(500))
+    barcode: Mapped[str | None] = mapped_column(String(64))
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 3))
     is_electronic: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[str] = mapped_column(String, nullable=False)

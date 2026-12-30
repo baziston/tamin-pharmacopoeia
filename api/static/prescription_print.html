@@ -95,6 +95,7 @@
     white-space: nowrap;
   }
   table.items td.amount { white-space: nowrap; }
+  table.items td.barcode { direction: ltr; white-space: nowrap; font-family: monospace; }
   .summary-box {
     margin-top: 7mm;
     border: 2px solid var(--text);
@@ -181,6 +182,7 @@
         <tr>
           <th>نام دارو</th>
           <th>کد</th>
+          <th>بارکد اصالت</th>
           <th>تعداد</th>
           <th>سهم بیمهٔ پایه</th>
           <th>سهم بیمهٔ تکمیلی</th>
@@ -188,7 +190,7 @@
         </tr>
       </thead>
       <tbody id="items-body">
-        <tr><td colspan="6" class="empty">در حال بارگذاری…</td></tr>
+        <tr><td colspan="7" class="empty">در حال بارگذاری…</td></tr>
       </tbody>
     </table>
   </section>
@@ -329,7 +331,7 @@
     if (!items || !items.length) {
       var emptyRow = make("tr");
       var emptyCell = make("td", "empty", "قلمی برای این نسخه ثبت نشده است.");
-      emptyCell.colSpan = 6;
+      emptyCell.colSpan = 7;
       emptyRow.appendChild(emptyCell);
       itemsBody.appendChild(emptyRow);
       return;
@@ -342,6 +344,7 @@
 
       row.appendChild(make("td", null, item.drug_name || ("دارو با کد " + item.drug_code)));
       row.appendChild(make("td", null, item.drug_code));
+      row.appendChild(make("td", "barcode", item.barcode || "—"));
       row.appendChild(make("td", null, formatQuantity(item.quantity)));
       row.appendChild(make("td", "amount", formatRial(base.patient_share_rial)));
       row.appendChild(make("td", "amount", formatRial(supp.supplementary_share_rial)));
@@ -388,7 +391,7 @@
         clearNode(itemsBody);
         var row = make("tr");
         var cell = make("td", "empty", "اطلاعات نسخه بارگذاری نشد.");
-        cell.colSpan = 6;
+        cell.colSpan = 7;
         row.appendChild(cell);
         itemsBody.appendChild(row);
         clearNode(warningsList);

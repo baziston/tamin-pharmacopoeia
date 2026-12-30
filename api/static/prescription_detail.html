@@ -198,6 +198,16 @@
   .decision-btn { padding: 8px 16px; }
   .decision-btn.reject { background: var(--bad-fg); }
   .decision-btn.reject:hover:not(:disabled) { background: #6f1713; }
+  .barcode-box {
+    margin: 10px 0 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+  }
+  .barcode-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+  .barcode-field { flex: 1 1 240px; margin: 0; }
+  .barcode-btn { padding: 8px 16px; }
   @media (max-width: 720px) {
     .finance-grid { grid-template-columns: repeat(2, 1fr); }
   }
@@ -717,6 +727,62 @@
     }
   }
 
+  function renderBarcode(item) {
+    var box = make("div", "barcode-box");
+    var row = make("div", "barcode-row");
+    var field = make("div", "field barcode-field");
+    var label = make("label", null, "بارکد اصالت");
+    label.setAttribute("for", "barcode-" + item.id);
+    var input = document.createElement("input");
+    input.type = "text";
+    input.id = "barcode-" + item.id;
+    input.maxLength = 64;
+    input.autocomplete = "off";
+    input.placeholder = "بارکد اصالت را وارد کنید";
+    input.value = item.barcode || "";
+    field.appendChild(label);
+    field.appendChild(input);
+
+    var saveBtn = make("button", "barcode-btn", "ذخیرهٔ بارکد");
+    saveBtn.type = "button";
+    saveBtn.addEventListener("click", function () {
+      saveBtn.disabled = true;
+      itemsResult.hidden = true;
+      fetch("/api/v1/prescriptions/" + prescriptionId + "/items/" +
+            item.id + "/barcode", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barcode: normalizeDigits(input.value) })
+      })
+        .then(function (res) {
+          if (res.status === 401) {
+            window.location.href = "/login";
+            return null;
+          }
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (res.ok) {
+              render(data);
+              showItemsResult("ok", "بارکد اصالت ذخیره شد.");
+            } else {
+              showItemsResult("error", typeof data.detail === "string"
+                ? data.detail : "ذخیرهٔ بارکد ناموفق بود.");
+              saveBtn.disabled = false;
+            }
+          });
+        })
+        .catch(function () {
+          showItemsResult("error", "ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+          saveBtn.disabled = false;
+        });
+    });
+
+    row.appendChild(field);
+    row.appendChild(saveBtn);
+    box.appendChild(row);
+    return box;
+  }
+
   function render(data) {
     document.getElementById("title").textContent =
       "نسخهٔ شمارهٔ " + data.prescription_id;
@@ -756,6 +822,7 @@
           ? "نامشخص" : (item.is_electronic ? "الکترونیک" : "غیرالکترونیک"))));
       card.appendChild(meta);
 
+      card.appendChild(renderBarcode(item));
       card.appendChild(renderFinance(item.base_insurance, item.supplementary));
       card.appendChild(renderDecision(item));
 
