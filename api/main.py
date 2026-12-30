@@ -52,6 +52,7 @@ from finance.supplementary import (
 from rules.engine import (
     CHECK_TITLES,
     HUMAN_REVIEW,
+    REJECTED,
     STATUS_LABELS,
     aggregate_status,
     active_rules,
@@ -74,6 +75,7 @@ AUTH_BAR_JS = Path(__file__).resolve().parent / "static" / "auth_bar.js"
 USERS_PAGE = Path(__file__).resolve().parent / "static" / "users.html"
 REPORTS_PAGE = Path(__file__).resolve().parent / "static" / "reports.html"
 AUDIT_PAGE = Path(__file__).resolve().parent / "static" / "audit.html"
+DASHBOARD_PAGE = Path(__file__).resolve().parent / "static" / "dashboard.html"
 
 PRESCRIPTION_STATUS_LABELS = {
     "pending_retrieval": "در انتظار دریافت",
@@ -119,6 +121,8 @@ def _is_protected_path(path: str) -> bool:
         return True
     if path == "/api/v1/reports" or path.startswith("/api/v1/reports/"):
         return True
+    if path == "/api/v1/dashboard" or path.startswith("/api/v1/dashboard/"):
+        return True
     if path == "/api/v1/audit" or path.startswith("/api/v1/audit/"):
         return True
     if path == "/prescriptions" or path.startswith("/prescriptions/"):
@@ -128,6 +132,8 @@ def _is_protected_path(path: str) -> bool:
     if path == "/users" or path.startswith("/users/"):
         return True
     if path == "/reports" or path.startswith("/reports/"):
+        return True
+    if path == "/dashboard" or path.startswith("/dashboard/"):
         return True
     if path == "/audit" or path.startswith("/audit/"):
         return True
@@ -538,6 +544,49 @@ class PrescriptionReportOut(BaseModel):
     items: list[ReportPrescriptionRow] = Field(description="فهرست نسخه‌های گزارش")
 
 
+class DashboardDailyPoint(BaseModel):
+    date: str = Field(description="تاریخ روز (YYYY-MM-DD)")
+    count: int = Field(description="تعداد نسخه‌های ثبت‌شده در این روز")
+
+
+class DashboardTopDrug(BaseModel):
+    drug_code: str = Field(description="کد دارو")
+    drug_name: str | None = Field(description="نام دارو در فارماکوپه")
+    count: int = Field(description="تعداد اقلام ثبت‌شده از این دارو")
+
+
+class DashboardTopStatus(BaseModel):
+    status: str = Field(description="کد وضعیت نسخه")
+    status_label: str = Field(description="وضعیت فارسی نسخه")
+    count: int = Field(description="تعداد نسخه‌های این وضعیت")
+
+
+class DashboardSummaryOut(BaseModel):
+    from_date: str | None = Field(description="تاریخ شروع بازه (YYYY-MM-DD)")
+    to_date: str | None = Field(description="تاریخ پایان بازه (YYYY-MM-DD)")
+    prescription_count: int = Field(description="تعداد کل نسخه‌ها")
+    item_count: int = Field(description="تعداد کل اقلام نسخه‌ها")
+    human_review_item_count: int = Field(
+        description="تعداد اقلام با وضعیت نیازمند بررسی انسانی"
+    )
+    rejected_item_count: int = Field(description="تعداد اقلام با وضعیت ردشده")
+    total_final_patient_share_rial: Decimal | None = Field(
+        description="جمع سهم نهایی بیمار (ریال)"
+    )
+    total_supplementary_rial: Decimal | None = Field(
+        description="جمع سهم بیمهٔ تکمیلی (ریال)"
+    )
+    daily_trend: list[DashboardDailyPoint] = Field(
+        description="روند روزانهٔ تعداد نسخه‌ها"
+    )
+    top_drugs: list[DashboardTopDrug] = Field(
+        description="پنج داروی پرتکرار اقلام نسخه‌ها"
+    )
+    top_statuses: list[DashboardTopStatus] = Field(
+        description="پنج وضعیت پرتکرار نسخه‌ها"
+    )
+
+
 class AuditEventOut(BaseModel):
     id: int = Field(description="شناسه رویداد")
     created_at: str = Field(description="زمان رویداد (ISO-8601 UTC)")
@@ -906,6 +955,7 @@ def root():
         "قوانین": "/api/v1/rules",
         "قراردادهای بیمهٔ تکمیلی": "/contracts",
         "گزارش روزانه": "/reports",
+        "داشبورد": "/dashboard",
         "ممیزی": "/audit",
     }
 
@@ -1938,6 +1988,130 @@ def _build_prescription_report(
         status=status_filter,
         summary=summary,
         items=rows,
+    )
+
+
+@app.get(
+    "/dashboard",
+    response_class=HTMLResponse,
+    summary="صفحهٔ داشبورد آماری نسخه‌ها",
+)
+def dashboard_page():
+    return HTMLResponse(DASHBOARD_PAGE.read_text(encoding="utf-8"))
+
+
+@app.get(
+    "/api/v1/dashboard/summary",
+    response_model=DashboardSummaryOut,
+    summary="خلاصهٔ آماری نسخه‌ها، اقلام و سهم‌های بیمار در بازهٔ تاریخ",
+)
+def dashboard_summary(
+    session: DbSession,
+    date_from: Annotated[
+        str | None,
+        Query(alias="from", description="از تاریخ (YYYY-MM-DD)"),
+    ] = None,
+    date_to: Annotated[
+        str | None,
+        Query(alias="to", description="تا تاریخ (YYYY-MM-DD)"),
+    ] = None,
+):
+    from_date = _parse_report_date(date_from, "تاریخ شروع")
+    to_date = _parse_report_date(date_to, "تاریخ پایان")
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(
+            status_code=422,
+            detail="تاریخ شروع نباید بعد از تاریخ پایان باشد.",
+        )
+
+    conditions = []
+    if from_date:
+        conditions.append(Prescription.created_at >= f"{from_date}T00:00:00")
+    if to_date:
+        next_day = (date.fromisoformat(to_date) + timedelta(days=1)).isoformat()
+        conditions.append(Prescription.created_at < f"{next_day}T00:00:00")
+
+    statement = select(Prescription)
+    if conditions:
+        statement = statement.where(*conditions)
+    statements_order = statement.order_by(
+        Prescription.created_at.desc(), Prescription.id.desc())
+    prescriptions = list(session.scalars(statements_order).all())
+
+    item_count = 0
+    human_review_item_count = 0
+    rejected_item_count = 0
+    final_totals: list[Decimal | None] = []
+    supplementary_totals: list[Decimal | None] = []
+    daily_counts: dict[str, int] = {}
+    drug_counts: dict[str, int] = {}
+    drug_names: dict[str, str | None] = {}
+    status_counts: dict[str, int] = {}
+
+    for prescription in prescriptions:
+        day = (prescription.created_at or "")[:10]
+        if day:
+            daily_counts[day] = daily_counts.get(day, 0) + 1
+        status_counts[prescription.status] = status_counts.get(prescription.status, 0) + 1
+
+        evaluation = _prescription_evaluation(session, prescription)
+        for item in evaluation.items:
+            item_count += 1
+            if item.status == HUMAN_REVIEW:
+                human_review_item_count += 1
+            elif item.status == REJECTED:
+                rejected_item_count += 1
+            drug_counts[item.drug_code] = drug_counts.get(item.drug_code, 0) + 1
+            if item.drug_name:
+                drug_names[item.drug_code] = item.drug_name
+
+        totals = evaluation.supplementary_summary
+        final_totals.append(
+            Decimal(totals.total_final_patient_share_rial)
+            if totals.total_final_patient_share_rial is not None else None
+        )
+        supplementary_totals.append(
+            Decimal(totals.total_supplementary_rial)
+            if totals.total_supplementary_rial is not None else None
+        )
+
+    daily_trend = [
+        DashboardDailyPoint(date=day, count=daily_counts[day])
+        for day in sorted(daily_counts)
+    ]
+    top_drugs = [
+        DashboardTopDrug(
+            drug_code=code,
+            drug_name=drug_names.get(code),
+            count=count,
+        )
+        for code, count in sorted(
+            drug_counts.items(), key=lambda pair: (-pair[1], pair[0])
+        )[:5]
+    ]
+    top_statuses = [
+        DashboardTopStatus(
+            status=status,
+            status_label=PRESCRIPTION_STATUS_LABELS.get(status, status),
+            count=count,
+        )
+        for status, count in sorted(
+            status_counts.items(), key=lambda pair: (-pair[1], pair[0])
+        )[:5]
+    ]
+
+    return DashboardSummaryOut(
+        from_date=from_date,
+        to_date=to_date,
+        prescription_count=len(prescriptions),
+        item_count=item_count,
+        human_review_item_count=human_review_item_count,
+        rejected_item_count=rejected_item_count,
+        total_final_patient_share_rial=_sum_decimals_or_none(final_totals),
+        total_supplementary_rial=_sum_decimals_or_none(supplementary_totals),
+        daily_trend=daily_trend,
+        top_drugs=top_drugs,
+        top_statuses=top_statuses,
     )
 
 

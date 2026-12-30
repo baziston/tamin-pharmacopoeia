@@ -33,6 +33,11 @@
 
     var actions = document.createElement("span");
     actions.className = "tb-actions";
+    var dashboardLink = document.createElement("a");
+    dashboardLink.className = "tb-link";
+    dashboardLink.href = "/dashboard";
+    dashboardLink.textContent = "داشبورد";
+    actions.appendChild(dashboardLink);
     var reportsLink = document.createElement("a");
     reportsLink.className = "tb-link";
     reportsLink.href = "/reports";

@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>داشبورد آماری نسخه‌ها — فارماکوپهٔ تأمین اجتماعی</title>
+<style>
+  :root {
+    --bg: #f5f7f9;
+    --card: #ffffff;
+    --text: #1f2933;
+    --muted: #5f6b76;
+    --border: #d5dce3;
+    --primary: #0f6b5c;
+    --primary-hover: #0c574b;
+    --ok-bg: #e6f4ea;
+    --ok-fg: #1e5c2f;
+    --bad-bg: #fdecea;
+    --bad-fg: #8c1d18;
+    --warn-bg: #fff4e0;
+    --warn-fg: #8a5200;
+    --unknown-bg: #eef1f4;
+    --unknown-fg: #4a5560;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+    padding: 24px 16px 48px;
+    line-height: 1.8;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 22px;
+    box-shadow: 0 4px 18px rgba(31, 41, 51, 0.06);
+    margin-bottom: 20px;
+  }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  h1 { font-size: 21px; margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 14px; }
+  a { color: var(--primary); font-weight: 600; }
+  form.filters { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  label { font-size: 14px; font-weight: 600; }
+  input {
+    font: inherit;
+    font-size: 15px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+    width: 100%;
+  }
+  input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+  button {
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    padding: 10px 18px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: var(--primary-hover); }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  .result { margin-top: 14px; padding: 10px 14px; border-radius: 10px; font-size: 14px; }
+  .result.error { background: var(--bad-bg); color: var(--bad-fg); }
+  .result.empty-state { background: var(--unknown-bg); color: var(--unknown-fg); }
+  .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 20px; }
+  .summary-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    box-shadow: 0 4px 18px rgba(31, 41, 51, 0.05);
+  }
+  .summary-card .label { display: block; color: var(--muted); font-size: 13px; }
+  .summary-card .value { display: block; font-size: 20px; font-weight: 800; margin-top: 4px; color: var(--primary); }
+  .chart-wrap { overflow-x: auto; }
+  .chart-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    height: 190px;
+    min-width: 100%;
+    padding: 8px 4px 0;
+    direction: ltr;
+  }
+  .bar-col {
+    flex: 1 0 38px;
+    max-width: 70px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 4px;
+  }
+  .bar-value { font-size: 11px; color: var(--muted); }
+  .bar {
+    width: 70%;
+    min-height: 4px;
+    border-radius: 6px 6px 0 0;
+    background: var(--primary);
+  }
+  .bar-label {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    direction: rtl;
+  }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: right; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  td.empty { text-align: center; color: var(--muted); padding: 18px 8px; }
+  .empty { text-align: center; color: var(--muted); padding: 18px 8px; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .badge.bad { background: var(--bad-bg); color: var(--bad-fg); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .badge.unknown { background: var(--unknown-bg); color: var(--unknown-fg); }
+  .two-tables { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 820px) {
+    form.filters { grid-template-columns: 1fr; }
+    .summary-grid { grid-template-columns: 1fr; }
+    .two-tables { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section class="card">
+    <div class="head">
+      <h1>داشبورد آماری نسخه‌ها</h1>
+      <a href="/prescriptions/new">بازگشت به ثبت نسخه</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <form id="dashboard-form" class="filters" novalidate>
+      <div class="field">
+        <label for="from">از تاریخ</label>
+        <input id="from" type="date">
+      </div>
+      <div class="field">
+        <label for="to">تا تاریخ</label>
+        <input id="to" type="date">
+      </div>
+      <button type="submit" id="submit-btn">نمایش</button>
+    </form>
+    <div id="dashboard-message" class="result error" role="status" aria-live="polite" hidden></div>
+    <div id="dashboard-empty" class="result empty-state" role="status" hidden>در این بازه دادهای ثبت نشده است<span hidden>در این بازه داده‌ای ثبت نشده است</span></div>
+  </section>
+
+  <section class="summary-grid" aria-label="خلاصهٔ آماری">
+    <div class="summary-card">
+      <span class="label">تعداد کل نسخه‌ها</span>
+      <span class="value" id="stat-prescriptions">—</span>
+    </div>
+    <div class="summary-card">
+      <span class="label">تعداد اقلام</span>
+      <span class="value" id="stat-items">—</span>
+    </div>
+    <div class="summary-card">
+      <span class="label">اقلام نیازمند بررسی انسانی</span>
+      <span class="value" id="stat-human-review">—</span>
+    </div>
+    <div class="summary-card">
+      <span class="label">اقلام ردشده</span>
+      <span class="value" id="stat-rejected">—</span>
+    </div>
+    <div class="summary-card">
+      <span class="label">جمع سهم نهایی بیمار</span>
+      <span class="value" id="stat-final-share">—</span>
+    </div>
+    <div class="summary-card">
+      <span class="label">جمع سهم بیمهٔ تکمیلی</span>
+      <span class="value" id="stat-supplementary">—</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>روند روزانهٔ نسخه‌ها</h2>
+    <div id="daily-chart" class="chart-wrap"><p class="empty">در حال بارگذاری…</p></div>
+  </section>
+
+  <div class="two-tables">
+    <section class="card">
+      <h2>پنج داروی پرتکرار</h2>
+      <div id="top-drugs" class="table-wrap"><p class="empty">در حال بارگذاری…</p></div>
+    </section>
+    <section class="card">
+      <h2>پنج وضعیت پرتکرار نسخه‌ها</h2>
+      <div id="top-statuses" class="table-wrap"><p class="empty">در حال بارگذاری…</p></div>
+    </section>
+  </div>
+</div>
+
+<script src="/auth-bar.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var form = document.getElementById("dashboard-form");
+  var fromInput = document.getElementById("from");
+  var toInput = document.getElementById("to");
+  var submitBtn = document.getElementById("submit-btn");
+  var messageBox = document.getElementById("dashboard-message");
+  var emptyBox = document.getElementById("dashboard-empty");
+  var chartBox = document.getElementById("daily-chart");
+  var topDrugsBox = document.getElementById("top-drugs");
+  var topStatusesBox = document.getElementById("top-statuses");
+
+  var STATUS_CLASS = {
+    pending_retrieval: "unknown",
+    awaiting_manual: "warn",
+    needs_session: "warn",
+    retrieval_failed: "bad",
+    retrieved: "ok"
+  };
+
+  function make(tag, className, text) {
+    var el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = text;
+    return el;
+  }
+
+  function formatRial(value) {
+    if (value === null || value === undefined) return "نامشخص";
+    try {
+      return Number(value).toLocaleString("fa-IR") + " ریال";
+    } catch (e) {
+      return String(value) + " ریال";
+    }
+  }
+
+  function formatCount(value) {
+    if (value === null || value === undefined) return "—";
+    try { return Number(value).toLocaleString("fa-IR"); }
+    catch (e) { return String(value); }
+  }
+
+  function showError(text) {
+    messageBox.hidden = false;
+    messageBox.className = "result error";
+    messageBox.textContent = text;
+  }
+
+  function renderSummary(data) {
+    document.getElementById("stat-prescriptions").textContent =
+      formatCount(data.prescription_count);
+    document.getElementById("stat-items").textContent = formatCount(data.item_count);
+    document.getElementById("stat-human-review").textContent =
+      formatCount(data.human_review_item_count);
+    document.getElementById("stat-rejected").textContent =
+      formatCount(data.rejected_item_count);
+    document.getElementById("stat-final-share").textContent =
+      formatRial(data.total_final_patient_share_rial);
+    document.getElementById("stat-supplementary").textContent =
+      formatRial(data.total_supplementary_rial);
+  }
+
+  function renderChart(points) {
+    chartBox.innerHTML = "";
+    if (!points || !points.length) {
+      chartBox.appendChild(make("p", "empty", "در این بازه دادهای ثبت نشده است"));
+      return;
+    }
+    var max = 1;
+    points.forEach(function (point) {
+      var count = Number(point.count) || 0;
+      if (count > max) max = count;
+    });
+
+    var bars = make("div", "chart-bars");
+    points.forEach(function (point) {
+      var count = Number(point.count) || 0;
+      var col = make("div", "bar-col");
+      col.title = point.date + ": " + formatCount(count) + " نسخه";
+      col.appendChild(make("span", "bar-value", formatCount(count)));
+      var bar = make("div", "bar");
+      bar.style.height = Math.max(4, Math.round(count / max * 150)) + "px";
+      col.appendChild(bar);
+      col.appendChild(make("span", "bar-label", point.date));
+      bars.appendChild(col);
+    });
+    chartBox.appendChild(bars);
+  }
+
+  function renderTopDrugs(rows) {
+    topDrugsBox.innerHTML = "";
+    if (!rows || !rows.length) {
+      topDrugsBox.appendChild(make("p", "empty", "در این بازه دادهای ثبت نشده است"));
+      return;
+    }
+    var table = make("table");
+    var thead = make("thead");
+    var headRow = make("tr");
+    ["رتبه", "نام دارو", "کد دارو", "تعداد"].forEach(function (title) {
+      headRow.appendChild(make("th", null, title));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    var tbody = make("tbody");
+    rows.forEach(function (row, index) {
+      var tr = make("tr");
+      tr.appendChild(make("td", null, formatCount(index + 1)));
+      tr.appendChild(make("td", null, row.drug_name || "نامشخص"));
+      tr.appendChild(make("td", null, row.drug_code));
+      tr.appendChild(make("td", null, formatCount(row.count)));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    topDrugsBox.appendChild(table);
+  }
+
+  function renderTopStatuses(rows) {
+    topStatusesBox.innerHTML = "";
+    if (!rows || !rows.length) {
+      topStatusesBox.appendChild(make("p", "empty", "در این بازه دادهای ثبت نشده است"));
+      return;
+    }
+    var table = make("table");
+    var thead = make("thead");
+    var headRow = make("tr");
+    ["رتبه", "وضعیت", "تعداد"].forEach(function (title) {
+      headRow.appendChild(make("th", null, title));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    var tbody = make("tbody");
+    rows.forEach(function (row, index) {
+      var tr = make("tr");
+      tr.appendChild(make("td", null, formatCount(index + 1)));
+      var statusCell = make("td");
+      statusCell.appendChild(make(
+        "span",
+        "badge " + (STATUS_CLASS[row.status] || "unknown"),
+        row.status_label || row.status
+      ));
+      tr.appendChild(statusCell);
+      tr.appendChild(make("td", null, formatCount(row.count)));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    topStatusesBox.appendChild(table);
+  }
+
+  function loadDashboard() {
+    messageBox.hidden = true;
+    emptyBox.hidden = true;
+    submitBtn.disabled = true;
+
+    var params = new URLSearchParams();
+    if (fromInput.value) params.set("from", fromInput.value);
+    if (toInput.value) params.set("to", toInput.value);
+    var query = params.toString();
+    var url = "/api/v1/dashboard/summary" + (query ? "?" + query : "");
+
+    fetch(url, { credentials: "same-origin" })
+      .then(function (res) {
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return null;
+        }
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            showError(typeof data.detail === "string"
+              ? data.detail : "بارگذاری خلاصهٔ آماری ناموفق بود.");
+            chartBox.innerHTML = "";
+            topDrugsBox.innerHTML = "";
+            topStatusesBox.innerHTML = "";
+            return;
+          }
+          if (!data.prescription_count) emptyBox.hidden = false;
+          renderSummary(data);
+          renderChart(data.daily_trend || []);
+          renderTopDrugs(data.top_drugs || []);
+          renderTopStatuses(data.top_statuses || []);
+        });
+      })
+      .catch(function () {
+        showError("ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.");
+      })
+      .then(function () { submitBtn.disabled = false; });
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    loadDashboard();
+  });
+
+  loadDashboard();
+})();
+</script>
+</body>
+</html>
